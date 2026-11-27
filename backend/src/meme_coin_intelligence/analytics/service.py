@@ -6,10 +6,16 @@ from decimal import Decimal
 from sqlalchemy import func, select, tuple_
 from sqlalchemy.orm import Session
 
+from meme_coin_intelligence.analytics.candles import (
+    MinuteCandle,
+    PriceStructure,
+    evaluate_price_structure,
+)
 from meme_coin_intelligence.analytics.mcis import MCISInput, evaluate_mcis
 from meme_coin_intelligence.analytics.ranking import RankedEvaluation, rank_evaluations
 from meme_coin_intelligence.db.models import (
     CollectionRun,
+    MarketCandle,
     Pair,
     SnapshotMetric,
     Token,
@@ -107,6 +113,12 @@ def current_rankings(
         moment=moment,
         max_age_seconds=max_age_seconds,
     )
+    price_structures = _latest_price_structures(
+        session,
+        [row[4] for row in rows],
+        moment=moment,
+        max_age_seconds=max_age_seconds,
+    )
     history_keys = {(row[3], row[4]) for row in rows}
     history_rows = []
     if history_keys:
@@ -162,6 +174,7 @@ def current_rankings(
         age = moment - captured_at
         is_fresh = timedelta(0) <= age <= timedelta(seconds=max_age_seconds)
         mint_authorities = authority_evidence.get(token_id)
+        price_structure = price_structures.get(_pair_id)
         evaluation = evaluate_mcis(
             MCISInput(
                 price_usd=price,
@@ -178,33 +191,49 @@ def current_rankings(
                 freeze_authority_revoked=_authority_revoked(
                     mint_authorities, "freeze_authority_revoked"
                 ),
+                entry_confirmed=price_structure.entry_confirmed if price_structure else False,
                 # Holder data is exposed separately until LP/burn/escrow exclusions are defined.
-                # Security gates and candle structure remain unknown until independently sourced.
-                price_action_points=None,
+                price_action_points=price_structure.points if price_structure else None,
             )
         )
         results.append(
-            (address, pair_address, captured_at, price, token_id, snapshot_id, current, evaluation)
+            (
+                address,
+                pair_address,
+                captured_at,
+                price,
+                token_id,
+                snapshot_id,
+                current,
+                evaluation,
+                _pair_id,
+            )
         )
     ranked = rank_evaluations(
-        [RankedEvaluation(address, result) for address, _, _, _, _, _, _, result in results]
+        [RankedEvaluation(address, result) for address, _, _, _, _, _, _, result, _ in results]
     )
     by_address = {
         address: (pair, captured, price, token_id, snapshot_id)
-        for address, pair, captured, price, token_id, snapshot_id, _, _ in results
+        for address, pair, captured, price, token_id, snapshot_id, _, _, _ in results
     }
-    by_address_result = {address: result for address, _, _, _, _, _, _, result in results}
+    by_address_result = {
+        address: result for address, _, _, _, _, _, _, result, _ in results
+    }
     by_address_holder = {
         address: holder_evidence.get(token_id)
-        for address, _, _, _, token_id, _, _, _ in results
+        for address, _, _, _, token_id, _, _, _, _ in results
     }
     by_address_rugcheck = {
         address: rugcheck_evidence.get(token_id)
-        for address, _, _, _, token_id, _, _, _ in results
+        for address, _, _, _, token_id, _, _, _, _ in results
     }
     by_address_authority = {
         address: authority_evidence.get(token_id)
-        for address, _, _, _, token_id, _, _, _ in results
+        for address, _, _, _, token_id, _, _, _, _ in results
+    }
+    by_address_structure = {
+        address: price_structures.get(pair_id)
+        for address, _, _, _, _, _, _, _, pair_id in results
     }
     return [
         {
@@ -224,6 +253,7 @@ def current_rankings(
             "holder_evidence": by_address_holder[item.token_address],
             "rugcheck_evidence": by_address_rugcheck[item.token_address],
             "authority_evidence": by_address_authority[item.token_address],
+            "price_action_evidence": _structure_dict(by_address_structure[item.token_address]),
             "data_quality": by_address_result[item.token_address].data_quality,
             "reasons": list(by_address_result[item.token_address].reasons),
             "warnings": list(by_address_result[item.token_address].warnings),
@@ -366,6 +396,68 @@ def _latest_authority_evidence(
         # Incomplete latest observations override older states.
         latest[evidence.token_id] = mint if isinstance(mint, dict) else None
     return latest
+
+
+def _latest_price_structures(
+    session: Session,
+    pair_ids: list,
+    *,
+    moment: datetime,
+    max_age_seconds: int,
+) -> dict:
+    if not pair_ids:
+        return {}
+    rows = session.scalars(
+        select(MarketCandle)
+        .where(
+            MarketCandle.provider == "geckoterminal",
+            MarketCandle.interval == "1m",
+            MarketCandle.pair_id.in_(pair_ids),
+            MarketCandle.opened_at >= moment - timedelta(minutes=30),
+            MarketCandle.opened_at <= moment,
+            MarketCandle.observed_at
+            >= moment - timedelta(seconds=min(max_age_seconds, 300)),
+            MarketCandle.observed_at <= moment,
+        )
+        .order_by(
+            MarketCandle.pair_id,
+            MarketCandle.observed_at.desc(),
+            MarketCandle.opened_at.desc(),
+        )
+    ).all()
+    candles_by_pair: dict = {}
+    latest_batch: dict = {}
+    for row in rows:
+        batch = latest_batch.setdefault(
+            row.pair_id, (row.observed_at, row.collection_id)
+        )
+        if (row.observed_at, row.collection_id) != batch:
+            continue
+        candles_by_pair.setdefault(row.pair_id, []).append(
+            MinuteCandle(
+                opened_at=row.opened_at,
+                open=row.open,
+                high=row.high,
+                low=row.low,
+                close=row.close,
+                volume=row.volume,
+                quality_flags=tuple(row.quality_flags or ()),
+            )
+        )
+    return {
+        pair_id: evaluate_price_structure(candles, now=moment)
+        for pair_id, candles in candles_by_pair.items()
+    }
+
+
+def _structure_dict(structure: PriceStructure | None) -> dict | None:
+    if structure is None:
+        return None
+    return {
+        "points": structure.points,
+        "entry_confirmed": structure.entry_confirmed,
+        "reason": structure.reason,
+    }
 
 
 def _nonnegative_int(value: object) -> int | None:

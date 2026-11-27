@@ -1,5 +1,6 @@
 import uuid
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -10,7 +11,9 @@ from tests.test_quality import _market
 from meme_coin_intelligence.api.app import create_app
 from meme_coin_intelligence.db.models import (
     CollectionRun,
+    MarketCandle,
     MCISEvaluation,
+    Pair,
     RawPayload,
     Token,
     TokenSecuritySnapshot,
@@ -118,6 +121,36 @@ def test_admin_evaluation_is_persisted_and_incomplete_data_stays_watch(test_sett
                 },
             )
         )
+        pair_id = session.scalar(select(Pair.id).where(Pair.pair_address == pair))
+        latest_bucket_end = datetime.fromtimestamp(
+            int(now.timestamp()) // 300 * 300, tz=UTC
+        )
+        first_bar = latest_bucket_end - timedelta(minutes=10)
+        for bar_start, low, high, close, candle_volume in (
+            (first_bar, 8, 10, 9, 10),
+            (first_bar + timedelta(minutes=5), 9, 12, 11, 15),
+        ):
+            for minute in range(5):
+                session.add(
+                    MarketCandle(
+                        id=uuid.uuid4(),
+                        token_id=token_id,
+                        pair_id=pair_id,
+                        collection_id=collection_id,
+                        raw_payload_id=raw_id,
+                        provider="geckoterminal",
+                        interval="1m",
+                        opened_at=bar_start + timedelta(minutes=minute),
+                        observed_at=now,
+                        open=Decimal(low),
+                        high=Decimal(high),
+                        low=Decimal(low),
+                        close=Decimal(close),
+                        volume=Decimal(candle_volume),
+                        quality_flags=None,
+                        normalization_version=1,
+                    )
+                )
         session.commit()
     ranking = client.get("/api/v1/mcis/rankings?limit=500")
     assert ranking.status_code == 200
@@ -129,6 +162,12 @@ def test_admin_evaluation_is_persisted_and_incomplete_data_stays_watch(test_sett
     assert ranked_item["rugcheck_evidence"]["provider_score_normalised"] == 7
     assert ranked_item["authority_evidence"]["mint_authority_revoked"] is True
     assert ranked_item["authority_evidence"]["freeze_authority_revoked"] is False
+    assert ranked_item["price_action_evidence"] == {
+        "points": 10,
+        "entry_confirmed": True,
+        "reason": "volume_confirmed_breakout",
+    }
+    assert ranked_item["components"]["price_action"] == 10
     assert ranked_item["score"] is None
     assert ranked_item["signal"] == "REJECT"
     assert ranked_item["risk_status"] == "REJECT"
