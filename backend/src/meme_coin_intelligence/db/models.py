@@ -192,6 +192,41 @@ class TokenSnapshot(Base):
     )
 
 
+class TokenSecuritySnapshot(Base):
+    """Append-only link from a token and collection run to provider security evidence."""
+
+    __tablename__ = "token_security_snapshots"
+    __table_args__ = (
+        UniqueConstraint(
+            "token_id", "provider", "collection_id",
+            name="uq_token_security_token_provider_collection",
+        ),
+        CheckConstraint("length(btrim(provider)) > 0", name="ck_token_security_provider_present"),
+        CheckConstraint(
+            "normalization_version > 0", name="ck_token_security_normalization_positive"
+        ),
+        Index("ix_token_security_token_captured", "token_id", "captured_at"),
+        Index("ix_token_security_collection_id", "collection_id"),
+        Index("ix_token_security_raw_payload_id", "raw_payload_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    token_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("tokens.id", ondelete="RESTRICT"), nullable=False
+    )
+    collection_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("collection_runs.collection_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    raw_payload_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("raw_payloads.id", ondelete="RESTRICT"), nullable=False
+    )
+    provider: Mapped[str] = mapped_column(Text, nullable=False)
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    normalization_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    normalized_evidence: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+
+
 class SnapshotMetric(Base):
     __tablename__ = "snapshot_metrics"
     __table_args__ = (

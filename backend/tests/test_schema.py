@@ -19,6 +19,7 @@ from meme_coin_intelligence.db.models import (
     TokenOutcome,
     TokenPrimaryPair,
     TokenRole,
+    TokenSecuritySnapshot,
     TokenSnapshot,
 )
 from meme_coin_intelligence.db.session import create_db_engine
@@ -84,6 +85,36 @@ def test_pair_chain_and_pair_address_are_unique(db: Connection) -> None:
     with pytest.raises(IntegrityError):
         with db.begin_nested():
             _insert_pair(db, base_id, quote_id, pair_address=pair_address)
+
+
+def test_security_evidence_is_append_only_and_keeps_unknown_fields_null(db: Connection) -> None:
+    graph = _seed_snapshot(db)
+    evidence_id = uuid.uuid4()
+    db.execute(
+        insert(TokenSecuritySnapshot).values(
+            id=evidence_id,
+            token_id=graph["token_id"],
+            collection_id=graph["collection_id"],
+            raw_payload_id=graph["raw_payload_id"],
+            provider="rugcheck",
+            captured_at=_CAPTURED_AT,
+            normalization_version=1,
+            normalized_evidence=None,
+        )
+    )
+    row = db.execute(
+        select(TokenSecuritySnapshot.normalized_evidence).where(
+            TokenSecuritySnapshot.id == evidence_id
+        )
+    ).one()
+    assert row.normalized_evidence is None
+    with pytest.raises(DBAPIError):
+        with db.begin_nested():
+            db.execute(
+                update(TokenSecuritySnapshot)
+                .where(TokenSecuritySnapshot.id == evidence_id)
+                .values(provider="changed")
+            )
 
 
 def test_snapshot_pair_and_collection_are_unique(db: Connection) -> None:
