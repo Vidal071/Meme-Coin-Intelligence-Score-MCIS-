@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
+from meme_coin_intelligence.analytics.authorities import normalize_mint_authorities
 from meme_coin_intelligence.analytics.holders import aggregate_token_account_pages
 from meme_coin_intelligence.collectors.batching import chunk_addresses
 from meme_coin_intelligence.collectors.helius import HeliusClient
@@ -15,6 +16,7 @@ from meme_coin_intelligence.collectors.labels import (
     DEXSCREENER_OBSERVATION_LABEL,
     HELIUS_SOURCE,
     RUGCHECK_SOURCE,
+    SOLANA_RPC_SOURCE,
 )
 from meme_coin_intelligence.collectors.normalize import PairObservation, normalize_pairs
 from meme_coin_intelligence.collectors.profiles import classify_profiles
@@ -48,6 +50,9 @@ class CollectionSummary:
     holder_succeeded: int = 0
     holder_failed: int = 0
     holder_incomplete: int = 0
+    authority_candidates: int = 0
+    authority_succeeded: int = 0
+    authority_failed: int = 0
 
 
 async def collect_observed_profiles(
@@ -63,6 +68,8 @@ async def collect_observed_profiles(
     holder_source: HeliusClient | None = None,
     holder_limit: int = 0,
     holder_max_pages: int = 20,
+    authority_source: HeliusClient | None = None,
+    authority_limit: int = 0,
 ) -> CollectionSummary:
     """Record tokens observed on the DEX Screener profile feed, then their pairs."""
     now = clock or (lambda: datetime.now(UTC))
@@ -293,6 +300,51 @@ async def collect_observed_profiles(
                             "detail": distribution.reason,
                         }
                     )
+        authority_candidates = (
+            min(len(kept), max(0, authority_limit)) if authority_source else 0
+        )
+        authority_succeeded = 0
+        authority_failed = 0
+        if authority_source is not None:
+            for address in kept[:authority_candidates]:
+                if _requested(should_stop):
+                    notes.append({"reason": "shutdown"})
+                    break
+                try:
+                    fetched_authority = await authority_source.fetch_mint_account(address)
+                except Exception as exc:
+                    authority_failed += 1
+                    notes.append(
+                        {
+                            "reason": "authority_fetch_error",
+                            "token_address": address,
+                            "error_type": type(exc).__name__,
+                        }
+                    )
+                    continue
+                stored_authority = store.save_response(
+                    run_id, fetched_authority, now(), source=HELIUS_SOURCE
+                )
+                evidence = normalize_mint_authorities(fetched_authority)
+                store.save_security_evidence(
+                    run_id,
+                    address,
+                    stored_authority.raw_payload_id,
+                    now(),
+                    provider=SOLANA_RPC_SOURCE,
+                    normalized_evidence={"mint_authorities": evidence},
+                )
+                if evidence["complete"]:
+                    authority_succeeded += 1
+                else:
+                    authority_failed += 1
+                    notes.append(
+                        {
+                            "reason": "authority_evidence_incomplete",
+                            "token_address": address,
+                            "detail": evidence["reason"],
+                        }
+                    )
         if shutdown or _requested(should_stop):
             notes.append({"reason": "shutdown"})
         return _close(
@@ -311,6 +363,9 @@ async def collect_observed_profiles(
             holder_succeeded=holder_succeeded,
             holder_failed=holder_failed,
             holder_incomplete=holder_incomplete,
+            authority_candidates=authority_candidates,
+            authority_succeeded=authority_succeeded,
+            authority_failed=authority_failed,
         )
     finally:
         reset_collection_id(token)
@@ -333,8 +388,13 @@ def _close(
     holder_succeeded: int = 0,
     holder_failed: int = 0,
     holder_incomplete: int = 0,
+    authority_candidates: int = 0,
+    authority_succeeded: int = 0,
+    authority_failed: int = 0,
 ) -> CollectionSummary:
-    status = _status(succeeded, failed + security_failed + holder_failed, notes)
+    status = _status(
+        succeeded, failed + security_failed + holder_failed + authority_failed, notes
+    )
     summary = None if not notes else json.dumps(
         {"notes": notes, "label": DEXSCREENER_OBSERVATION_LABEL}
     )
@@ -367,6 +427,9 @@ def _close(
         holder_succeeded=holder_succeeded,
         holder_failed=holder_failed,
         holder_incomplete=holder_incomplete,
+        authority_candidates=authority_candidates,
+        authority_succeeded=authority_succeeded,
+        authority_failed=authority_failed,
     )
 
 

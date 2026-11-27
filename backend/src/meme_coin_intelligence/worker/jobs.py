@@ -238,6 +238,8 @@ async def _collect(
             holder_source=holder_client,
             holder_limit=settings.helius_max_tokens_per_run,
             holder_max_pages=settings.helius_max_token_accounts_pages,
+            authority_source=holder_client,
+            authority_limit=settings.helius_max_tokens_per_run,
         )
     finally:
         if owns_client:

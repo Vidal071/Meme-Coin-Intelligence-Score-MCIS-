@@ -14,7 +14,7 @@ from meme_coin_intelligence.quality.market_context import (
 
 _POSTGRES_DRIVER = "postgresql+psycopg://"
 # Bump when sampling or evidence normalization meaning changes for stored runs.
-COLLECTOR_CONFIG_VERSION = "3"
+COLLECTOR_CONFIG_VERSION = "4"
 
 
 def _discover_env_file() -> Path | None:

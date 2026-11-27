@@ -101,6 +101,12 @@ def current_rankings(
         moment=moment,
         max_age_seconds=max_age_seconds,
     )
+    authority_evidence = _latest_authority_evidence(
+        session,
+        [row[3] for row in rows],
+        moment=moment,
+        max_age_seconds=max_age_seconds,
+    )
     history_keys = {(row[3], row[4]) for row in rows}
     history_rows = []
     if history_keys:
@@ -189,6 +195,10 @@ def current_rankings(
         address: rugcheck_evidence.get(token_id)
         for address, _, _, _, token_id, _, _, _ in results
     }
+    by_address_authority = {
+        address: authority_evidence.get(token_id)
+        for address, _, _, _, token_id, _, _, _ in results
+    }
     return [
         {
             "rank": index,
@@ -206,6 +216,7 @@ def current_rankings(
             "components": by_address_result[item.token_address].components,
             "holder_evidence": by_address_holder[item.token_address],
             "rugcheck_evidence": by_address_rugcheck[item.token_address],
+            "authority_evidence": by_address_authority[item.token_address],
             "data_quality": by_address_result[item.token_address].data_quality,
             "reasons": list(by_address_result[item.token_address].reasons),
             "warnings": list(by_address_result[item.token_address].warnings),
@@ -312,6 +323,41 @@ def _latest_rugcheck_evidence(
         summary = payload.get("rugcheck_summary") if isinstance(payload, dict) else None
         # The newest observation wins, even when malformed; do not revive stale evidence.
         latest[evidence.token_id] = summary if isinstance(summary, dict) else None
+    return latest
+
+
+def _latest_authority_evidence(
+    session: Session,
+    token_ids: list,
+    *,
+    moment: datetime,
+    max_age_seconds: int,
+) -> dict:
+    if not token_ids:
+        return {}
+    rows = session.scalars(
+        select(TokenSecuritySnapshot)
+        .join(CollectionRun, CollectionRun.collection_id == TokenSecuritySnapshot.collection_id)
+        .where(
+            TokenSecuritySnapshot.provider == "solana_rpc",
+            TokenSecuritySnapshot.token_id.in_(token_ids),
+            TokenSecuritySnapshot.captured_at >= moment - timedelta(seconds=max_age_seconds),
+            TokenSecuritySnapshot.captured_at <= moment,
+        )
+        .order_by(
+            TokenSecuritySnapshot.captured_at.desc(),
+            CollectionRun.started_at.desc(),
+            TokenSecuritySnapshot.id.desc(),
+        )
+    ).all()
+    latest: dict = {}
+    for evidence in rows:
+        if evidence.token_id in latest:
+            continue
+        payload = evidence.normalized_evidence
+        mint = payload.get("mint_authorities") if isinstance(payload, dict) else None
+        # Incomplete latest observations override older states.
+        latest[evidence.token_id] = mint if isinstance(mint, dict) else None
     return latest
 
 

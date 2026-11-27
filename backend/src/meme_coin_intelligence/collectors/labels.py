@@ -5,3 +5,4 @@ DEXSCREENER_SOURCE = "dexscreener"
 
 RUGCHECK_SOURCE = "rugcheck"
 HELIUS_SOURCE = "helius"
+SOLANA_RPC_SOURCE = "solana_rpc"

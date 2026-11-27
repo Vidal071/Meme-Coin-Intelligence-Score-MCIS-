@@ -448,6 +448,44 @@ async def test_helius_capped_scan_keeps_holder_percentage_unknown() -> None:
     assert store.security_evidence[0][2]["holder_scan"]["top10_holder_pct"] is None
 
 
+async def test_mint_authorities_are_saved_as_separate_read_only_evidence() -> None:
+    token, quote, pair = address_for(751), address_for(752), address_for(753)
+    store = MemoryStore()
+    authority = _FakeAuthoritySource(
+        FetchResult(
+            endpoint="/",
+            request_params={"method": "getAccountInfo", "mint": token},
+            http_status=200,
+            raw_body=b"{}",
+            parsed={"result": {"context": {"slot": 12}, "value": {
+                "owner": "token-program-id",
+                "data": {"program": "spl-token", "parsed": {"type": "mint", "info": {
+                    "mintAuthority": None, "freezeAuthority": "authority-address"
+                }}}},
+            }},
+            parse_error=None,
+            transport_error=None,
+        )
+    )
+    async with respx.mock:
+        respx.get(_PROFILE).mock(return_value=httpx.Response(
+            200, json=[{"chainId": "solana", "tokenAddress": token}]
+        ))
+        respx.get(url__startswith=f"{_BASE}/tokens/v1/").mock(return_value=httpx.Response(
+            200, json=[_pair_payload(pair, token, quote, 10000)]
+        ))
+        summary = await _collect(
+            store, batch_size=30, authority_source=authority, authority_limit=1
+        )
+    assert summary.authority_candidates == 1 and summary.authority_succeeded == 1
+    assert summary.authority_failed == 0
+    evidence = store.security_evidence[0]
+    assert evidence[0:2] == (token, "solana_rpc")
+    assert evidence[2]["mint_authorities"]["mint_authority_revoked"] is True
+    assert evidence[2]["mint_authorities"]["freeze_authority_revoked"] is False
+    assert store.payloads[-1]["source"] == "helius"
+
+
 async def test_security_report_is_saved_and_linked_to_observed_token() -> None:
     token = address_for(701)
     quote = address_for(702)
@@ -578,10 +616,21 @@ class _FakeSecuritySource:
         return self.result
 
 
+class _FakeAuthoritySource:
+    def __init__(self, result: FetchResult) -> None:
+        self.result = result
+        self.requested: list[str] = []
+
+    async def fetch_mint_account(self, mint: str) -> FetchResult:
+        self.requested.append(mint)
+        return self.result
+
+
 async def _collect(
     store, *, batch_size: int, collection_id: uuid.UUID | None = None,
     security_source=None, security_limit: int = 0,
     holder_source=None, holder_limit: int = 0, holder_max_pages: int = 20,
+    authority_source=None, authority_limit: int = 0,
 ):
     config = DexScreenerConfig(
         base_url=_BASE,
@@ -609,6 +658,8 @@ async def _collect(
             holder_source=holder_source,
             holder_limit=holder_limit,
             holder_max_pages=holder_max_pages,
+            authority_source=authority_source,
+            authority_limit=authority_limit,
         )
 
 

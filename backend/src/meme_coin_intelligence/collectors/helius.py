@@ -112,6 +112,57 @@ class HeliusClient:
         except httpx.TransportError as exc:
             return _result("/", params, None, b"", type(exc).__name__)
 
+    async def fetch_mint_account(self, mint: str) -> FetchResult:
+        """Read a mint account using Solana RPC's parsed representation."""
+        if not self._config.api_key:
+            raise RuntimeError("HELIUS_API_KEY is required for mint account reads")
+        if not mint.strip():
+            raise ValueError("mint must not be blank")
+        params = {
+            "method": "getAccountInfo",
+            "mint": mint,
+            "encoding": "jsonParsed",
+            "commitment": "finalized",
+        }
+        payload = {
+            "jsonrpc": "2.0",
+            "id": "mcis-mint-authority",
+            "method": "getAccountInfo",
+            "params": [mint, {"encoding": "jsonParsed", "commitment": "finalized"}],
+        }
+        try:
+            async for attempt in AsyncRetrying(
+                retry=retry_if_exception_type((httpx.TimeoutException, httpx.TransportError,
+                                                RetryableStatus)),
+                stop=stop_after_attempt(self._config.max_retry + 1),
+                wait=self._wait,
+                reraise=True,
+            ):
+                with attempt:
+                    await self._limiter.acquire()
+                    response = await self._client().post(
+                        self._url(), json=payload, params={"api-key": self._config.api_key}
+                    )
+                    if response.status_code == 429 or response.status_code >= 500:
+                        raise RetryableStatus(
+                            response.status_code,
+                            response.content,
+                            parse_retry_after(response.headers.get("Retry-After")),
+                        )
+                    result = _result("/", params, response.status_code, response.content, None)
+                    if isinstance(result.parsed, dict) and "error" in result.parsed:
+                        return FetchResult(
+                            result.endpoint, result.request_params, result.http_status,
+                            result.raw_body, result.parsed, "JSONRPCError", result.transport_error
+                        )
+                    return result
+        except RetryableStatus as exc:
+            return _result("/", params, exc.status_code, exc.body, None)
+        except httpx.TimeoutException:
+            return _result("/", params, None, b"", "timeout")
+        except httpx.TransportError as exc:
+            return _result("/", params, None, b"", type(exc).__name__)
+
     def _wait(self, state: Any) -> float:
         exc = state.outcome.exception()
         retry_after = exc.retry_after if isinstance(exc, RetryableStatus) else None

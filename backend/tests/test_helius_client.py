@@ -1,4 +1,6 @@
-"""Helius DAS holder page client behavior with mocked transport."""
+"""Helius read client behavior with mocked transport."""
+
+import json
 
 import httpx
 import pytest
@@ -47,6 +49,25 @@ async def test_get_token_accounts_sends_page_and_keeps_key_out_of_fetch_metadata
     assert result.request_params == {
         "method": "getTokenAccounts", "mint": "mint", "page": 2, "limit": 1000
     }
+    assert "test-key" not in str(result.request_params)
+
+
+async def test_get_account_info_uses_finalized_json_parsed_without_leaking_key() -> None:
+    url = "https://mainnet.helius-rpc.com/?api-key=test-key"
+    async with respx.mock:
+        route = respx.post(url).mock(return_value=httpx.Response(200, json={
+            "jsonrpc": "2.0", "result": {"context": {"slot": 123}, "value": None}
+        }))
+        async with httpx.AsyncClient() as http:
+            result = await HeliusClient(_config(), http).fetch_mint_account("mint-address")
+    request = route.calls[0].request
+    payload = json.loads(request.content)
+    assert payload["method"] == "getAccountInfo"
+    assert payload["params"] == [
+        "mint-address", {"encoding": "jsonParsed", "commitment": "finalized"}
+    ]
+    assert request.url.params["api-key"] == "test-key"
+    assert result.request_params["method"] == "getAccountInfo"
     assert "test-key" not in str(result.request_params)
 
 
