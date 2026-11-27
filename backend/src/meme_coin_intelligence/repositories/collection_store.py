@@ -24,6 +24,7 @@ from meme_coin_intelligence.db.models import (
     SnapshotMetric,
     Token,
     TokenRole,
+    TokenSecuritySnapshot,
     TokenSnapshot,
 )
 from meme_coin_intelligence.quality.market_context import (
@@ -48,7 +49,8 @@ class CollectionStore(Protocol):
         """Create the run when this id is new."""
 
     def save_response(
-        self, collection_id: uuid.UUID, fetched: FetchResult, fetched_at: datetime
+        self, collection_id: uuid.UUID, fetched: FetchResult, fetched_at: datetime, *,
+        source: str = DEXSCREENER_SOURCE,
     ) -> StoredResponse:
         """Store the raw response once per collection, endpoint, and params."""
 
@@ -126,7 +128,8 @@ class SqlCollectionStore:
         self._session.flush()
 
     def save_response(
-        self, collection_id: uuid.UUID, fetched: FetchResult, fetched_at: datetime
+        self, collection_id: uuid.UUID, fetched: FetchResult, fetched_at: datetime, *,
+        source: str = DEXSCREENER_SOURCE,
     ) -> StoredResponse:
         payload = _stored_payload(fetched)
         raw_id = uuid.uuid4()
@@ -135,7 +138,7 @@ class SqlCollectionStore:
             .values(
                 id=raw_id,
                 collection_id=collection_id,
-                source=DEXSCREENER_SOURCE,
+                source=source,
                 endpoint=fetched.endpoint,
                 request_params=fetched.request_params,
                 fetched_at=fetched_at,
@@ -157,6 +160,41 @@ class SqlCollectionStore:
             )
         ).scalar_one()
         return StoredResponse(existing, False)
+
+    def save_security_evidence(
+        self,
+        collection_id: uuid.UUID,
+        token_address: str,
+        raw_payload_id: uuid.UUID,
+        captured_at: datetime,
+        *,
+        provider: str,
+        normalized_evidence: dict[str, Any] | None = None,
+        normalization_version: int = 1,
+    ) -> bool:
+        """Insert an immutable evidence link; unknown normalized values remain NULL."""
+        token_id = self._session.execute(
+            select(Token.id).where(Token.chain == "solana", Token.address == token_address)
+        ).scalar_one_or_none()
+        if token_id is None:
+            raise LookupError("security evidence token does not exist")
+        inserted = self._session.execute(
+            pg_insert(TokenSecuritySnapshot)
+            .values(
+                id=uuid.uuid4(),
+                token_id=token_id,
+                collection_id=collection_id,
+                raw_payload_id=raw_payload_id,
+                provider=provider,
+                captured_at=captured_at,
+                normalization_version=normalization_version,
+                normalized_evidence=normalized_evidence,
+            )
+            .on_conflict_do_nothing(constraint="uq_token_security_token_provider_collection")
+            .returning(TokenSecuritySnapshot.id)
+        ).scalar_one_or_none()
+        self._session.flush()
+        return inserted is not None
 
     def save_pair(
         self,

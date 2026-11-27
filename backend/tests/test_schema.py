@@ -9,6 +9,7 @@ from sqlalchemy import delete, insert, select, text, update
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
+from meme_coin_intelligence.collectors.source import FetchResult
 from meme_coin_intelligence.core.config import Settings
 from meme_coin_intelligence.db.models import (
     CollectionRun,
@@ -23,6 +24,7 @@ from meme_coin_intelligence.db.models import (
     TokenSnapshot,
 )
 from meme_coin_intelligence.db.session import create_db_engine
+from meme_coin_intelligence.repositories.collection_store import SqlCollectionStore
 
 _CAPTURED_AT = datetime(2026, 11, 2, 7, 0, tzinfo=UTC)
 
@@ -115,6 +117,42 @@ def test_security_evidence_is_append_only_and_keeps_unknown_fields_null(db: Conn
                 .where(TokenSecuritySnapshot.id == evidence_id)
                 .values(provider="changed")
             )
+
+
+def test_collection_store_links_raw_rugcheck_payload_to_token_evidence(db: Connection) -> None:
+    run_id = uuid.uuid4()
+    _insert_run(db, run_id, "started")
+    token_address = f"mint-{uuid.uuid4().hex}"
+    token_id = _insert_token(db, token_address)
+    from sqlalchemy.orm import Session
+
+    store = SqlCollectionStore(Session(bind=db))
+    fetched = FetchResult(
+        endpoint=f"/v1/tokens/{token_address}/report",
+        request_params={"mint": token_address},
+        http_status=200,
+        raw_body=b'{"score":12}',
+        parsed={"score": 12},
+        parse_error=None,
+        transport_error=None,
+    )
+    saved = store.save_response(run_id, fetched, _CAPTURED_AT, source="rugcheck")
+    assert store.save_security_evidence(
+        run_id, token_address, saved.raw_payload_id, _CAPTURED_AT, provider="rugcheck"
+    )
+    assert not store.save_security_evidence(
+        run_id, token_address, saved.raw_payload_id, _CAPTURED_AT, provider="rugcheck"
+    )
+    source = db.execute(select(RawPayload.source).where(RawPayload.id == saved.raw_payload_id))
+    assert source.scalar_one() == "rugcheck"
+    evidence = db.execute(
+        select(
+            TokenSecuritySnapshot.raw_payload_id,
+            TokenSecuritySnapshot.normalized_evidence,
+        ).where(TokenSecuritySnapshot.token_id == token_id)
+    ).one()
+    assert evidence.raw_payload_id == saved.raw_payload_id
+    assert evidence.normalized_evidence is None
 
 
 def test_snapshot_pair_and_collection_are_unique(db: Connection) -> None:
