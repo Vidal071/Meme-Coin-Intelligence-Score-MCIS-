@@ -40,9 +40,14 @@ def test_admin_evaluation_is_persisted_and_incomplete_data_stays_watch(test_sett
     client = TestClient(create_app(settings))
     denied = client.post("/api/v1/mcis/evaluate")
     assert denied.status_code == 401
-    response = client.post("/api/v1/mcis/evaluate", headers={"X-Admin-Key": "test-admin-key"})
+    response = client.post(
+        "/api/v1/mcis/evaluate?limit=500", headers={"X-Admin-Key": "test-admin-key"}
+    )
     assert response.status_code == 200
-    item = next(row for row in response.json()["items"] if row["token_address"] == token)
+    item = next(
+        (row for row in response.json()["items"] if row["token_address"] == token), None
+    )
+    assert item is not None, response.json()
     assert item["score"] is None
     assert item["signal"] == "WATCH"
     assert item["risk_status"] == "UNKNOWN"
@@ -136,6 +141,20 @@ def test_admin_evaluation_is_persisted_and_incomplete_data_stays_watch(test_sett
                 payload_hash=uuid.uuid4().hex,
             )
         )
+        rugcheck_raw_id = uuid.uuid4()
+        session.add(
+            RawPayload(
+                id=rugcheck_raw_id,
+                collection_id=incomplete_run_id,
+                source="rugcheck",
+                endpoint="/v1/tokens/summary",
+                request_params={"mint": token},
+                fetched_at=now + timedelta(seconds=1),
+                http_status=200,
+                payload=[],
+                payload_hash=uuid.uuid4().hex,
+            )
+        )
         session.add(
             TokenSecuritySnapshot(
                 id=uuid.uuid4(),
@@ -154,11 +173,24 @@ def test_admin_evaluation_is_persisted_and_incomplete_data_stays_watch(test_sett
                 },
             )
         )
+        session.add(
+            TokenSecuritySnapshot(
+                id=uuid.uuid4(),
+                token_id=token_id,
+                collection_id=incomplete_run_id,
+                raw_payload_id=rugcheck_raw_id,
+                provider="rugcheck",
+                captured_at=now + timedelta(seconds=1),
+                normalization_version=1,
+                normalized_evidence=None,
+            )
+        )
         session.commit()
     ranking = client.get("/api/v1/mcis/rankings?limit=500")
     ranked_item = next(row for row in ranking.json()["items"] if row["token_address"] == token)
     assert ranked_item["holder_evidence"]["complete"] is False
     assert ranked_item["holder_evidence"]["top10_holder_pct"] is None
+    assert ranked_item["rugcheck_evidence"] is None
     assert ranked_item["components"]["holders"] is None
     backtest = client.post(
         "/api/v1/mcis/backtest",

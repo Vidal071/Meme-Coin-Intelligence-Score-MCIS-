@@ -291,13 +291,18 @@ def _latest_rugcheck_evidence(
         return {}
     rows = session.scalars(
         select(TokenSecuritySnapshot)
+        .join(CollectionRun, CollectionRun.collection_id == TokenSecuritySnapshot.collection_id)
         .where(
             TokenSecuritySnapshot.provider == "rugcheck",
             TokenSecuritySnapshot.token_id.in_(token_ids),
             TokenSecuritySnapshot.captured_at >= moment - timedelta(seconds=max_age_seconds),
             TokenSecuritySnapshot.captured_at <= moment,
         )
-        .order_by(TokenSecuritySnapshot.captured_at.desc())
+        .order_by(
+            TokenSecuritySnapshot.captured_at.desc(),
+            CollectionRun.started_at.desc(),
+            TokenSecuritySnapshot.id.desc(),
+        )
     ).all()
     latest: dict = {}
     for evidence in rows:
@@ -305,9 +310,8 @@ def _latest_rugcheck_evidence(
             continue
         payload = evidence.normalized_evidence
         summary = payload.get("rugcheck_summary") if isinstance(payload, dict) else None
-        if not isinstance(summary, dict):
-            continue
-        latest[evidence.token_id] = summary
+        # The newest observation wins, even when malformed; do not revive stale evidence.
+        latest[evidence.token_id] = summary if isinstance(summary, dict) else None
     return latest
 
 
