@@ -13,6 +13,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from meme_coin_intelligence.collectors.dexscreener import DexScreenerClient, DexScreenerConfig
+from meme_coin_intelligence.collectors.helius import HeliusClient, HeliusConfig
 from meme_coin_intelligence.collectors.labels import (
     DEXSCREENER_OBSERVATION_LABEL,
     DEXSCREENER_SOURCE,
@@ -213,6 +214,15 @@ async def _collect(
         if settings.rugcheck_scan_enabled and settings.rugcheck_max_tokens_per_run > 0
         else None
     )
+    holder_client = (
+        HeliusClient(HeliusConfig.from_settings(settings))
+        if settings.helius_scan_enabled
+        and settings.helius_api_key
+        and settings.helius_max_tokens_per_run > 0
+        else None
+    )
+    if settings.helius_scan_enabled and not settings.helius_api_key:
+        logger.warning("helius holder scan skipped: API key is not configured")
     try:
         return await collect_observed_profiles(
             client,
@@ -225,12 +235,17 @@ async def _collect(
             should_stop=stop.is_set,
             security_source=security_client,
             security_limit=settings.rugcheck_max_tokens_per_run,
+            holder_source=holder_client,
+            holder_limit=settings.helius_max_tokens_per_run,
+            holder_max_pages=settings.helius_max_token_accounts_pages,
         )
     finally:
         if owns_client:
             await client.aclose()
         if security_client is not None:
             await security_client.aclose()
+        if holder_client is not None:
+            await holder_client.aclose()
 
 
 def engine_from_settings(settings: Settings) -> Engine:

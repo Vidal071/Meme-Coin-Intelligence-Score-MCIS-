@@ -7,9 +7,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from meme_coin_intelligence.analytics.holders import aggregate_token_account_pages
 from meme_coin_intelligence.collectors.batching import chunk_addresses
+from meme_coin_intelligence.collectors.helius import HeliusClient
 from meme_coin_intelligence.collectors.labels import (
     DEXSCREENER_OBSERVATION_LABEL,
+    HELIUS_SOURCE,
     RUGCHECK_SOURCE,
 )
 from meme_coin_intelligence.collectors.normalize import PairObservation, normalize_pairs
@@ -40,6 +43,10 @@ class CollectionSummary:
     security_candidates: int = 0
     security_succeeded: int = 0
     security_failed: int = 0
+    holder_candidates: int = 0
+    holder_succeeded: int = 0
+    holder_failed: int = 0
+    holder_incomplete: int = 0
 
 
 async def collect_observed_profiles(
@@ -52,6 +59,9 @@ async def collect_observed_profiles(
     should_stop: Callable[[], bool] | None = None,
     security_source: RugCheckClient | None = None,
     security_limit: int = 0,
+    holder_source: HeliusClient | None = None,
+    holder_limit: int = 0,
+    holder_max_pages: int = 20,
 ) -> CollectionSummary:
     """Record tokens observed on the DEX Screener profile feed, then their pairs."""
     now = clock or (lambda: datetime.now(UTC))
@@ -208,6 +218,77 @@ async def collect_observed_profiles(
                 else:
                     security_failed += 1
                     notes.append({"reason": "security_fetch_failed", "token_address": address})
+        holder_candidates = min(len(kept), max(0, holder_limit)) if holder_source else 0
+        holder_succeeded = 0
+        holder_failed = 0
+        holder_incomplete = 0
+        if holder_source is not None:
+            for address in kept[:holder_candidates]:
+                page_results: list[FetchResult] = []
+                first_raw_payload_id = None
+                provider_failed = False
+                for page_number in range(1, max(1, holder_max_pages) + 1):
+                    if _requested(should_stop):
+                        notes.append({"reason": "shutdown"})
+                        break
+                    try:
+                        fetched = await holder_source.fetch_token_accounts(address, page_number)
+                    except Exception as exc:
+                        holder_failed += 1
+                        provider_failed = True
+                        notes.append(
+                            {
+                                "reason": "holder_fetch_error",
+                                "token_address": address,
+                                "error_type": type(exc).__name__,
+                            }
+                        )
+                        break
+                    stored_holder = store.save_response(
+                        run_id, fetched, now(), source=HELIUS_SOURCE
+                    )
+                    if first_raw_payload_id is None:
+                        first_raw_payload_id = stored_holder.raw_payload_id
+                    page_results.append(fetched)
+                    if (
+                        fetched.http_status is None
+                        or not 200 <= fetched.http_status < 300
+                        or fetched.transport_error is not None
+                        or fetched.parse_error is not None
+                        or _holder_page_count(fetched) is None
+                    ):
+                        holder_failed += 1
+                        provider_failed = True
+                        notes.append(
+                            {"reason": "holder_page_invalid", "token_address": address}
+                        )
+                        break
+                    required_pages = _holder_page_count(fetched)
+                    if required_pages is not None and page_number >= required_pages:
+                        break
+                distribution = aggregate_token_account_pages(
+                    page_results, max_pages=max(1, holder_max_pages)
+                )
+                if first_raw_payload_id is not None:
+                    store.save_security_evidence(
+                        run_id,
+                        address,
+                        first_raw_payload_id,
+                        now(),
+                        provider=HELIUS_SOURCE,
+                        normalized_evidence={"holder_scan": distribution.as_dict()},
+                    )
+                if distribution.complete:
+                    holder_succeeded += 1
+                elif not provider_failed:
+                    holder_incomplete += 1
+                    notes.append(
+                        {
+                            "reason": "holder_scan_incomplete",
+                            "token_address": address,
+                            "detail": distribution.reason,
+                        }
+                    )
         if shutdown or _requested(should_stop):
             notes.append({"reason": "shutdown"})
         return _close(
@@ -222,6 +303,10 @@ async def collect_observed_profiles(
             security_candidates=security_candidates,
             security_succeeded=security_succeeded,
             security_failed=security_failed,
+            holder_candidates=holder_candidates,
+            holder_succeeded=holder_succeeded,
+            holder_failed=holder_failed,
+            holder_incomplete=holder_incomplete,
         )
     finally:
         reset_collection_id(token)
@@ -240,8 +325,12 @@ def _close(
     security_candidates: int = 0,
     security_succeeded: int = 0,
     security_failed: int = 0,
+    holder_candidates: int = 0,
+    holder_succeeded: int = 0,
+    holder_failed: int = 0,
+    holder_incomplete: int = 0,
 ) -> CollectionSummary:
-    status = _status(succeeded, failed + security_failed, notes)
+    status = _status(succeeded, failed + security_failed + holder_failed, notes)
     summary = None if not notes else json.dumps(
         {"notes": notes, "label": DEXSCREENER_OBSERVATION_LABEL}
     )
@@ -270,6 +359,10 @@ def _close(
         security_candidates=security_candidates,
         security_succeeded=security_succeeded,
         security_failed=security_failed,
+        holder_candidates=holder_candidates,
+        holder_succeeded=holder_succeeded,
+        holder_failed=holder_failed,
+        holder_incomplete=holder_incomplete,
     )
 
 
@@ -296,6 +389,25 @@ def _normalized(observation: PairObservation) -> NormalizedPair:
             for metric in observation.metrics
         ),
     )
+
+
+def _holder_page_count(fetched: FetchResult) -> int | None:
+    if not isinstance(fetched.parsed, dict):
+        return None
+    result = fetched.parsed.get("result")
+    if not isinstance(result, dict):
+        return None
+    total, limit = result.get("total"), result.get("limit")
+    if (
+        isinstance(total, bool)
+        or not isinstance(total, int)
+        or total < 0
+        or isinstance(limit, bool)
+        or not isinstance(limit, int)
+        or limit <= 0
+    ):
+        return None
+    return max(1, (total + limit - 1) // limit)
 
 
 def _failed_status(fetched: FetchResult) -> bool:

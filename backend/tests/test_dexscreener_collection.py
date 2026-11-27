@@ -395,6 +395,59 @@ def test_original_json_numbers_are_stored_without_float_rounding(test_settings: 
         engine.dispose()
 
 
+async def test_helius_holder_pages_are_saved_and_aggregated_by_wallet() -> None:
+    token, quote, pair = address_for(731), address_for(732), address_for(733)
+    store = MemoryStore()
+    holder = _FakeHolderSource([
+        _holder_page(1, 3, [
+            {"address": "acct-a1", "owner": "wallet-a", "amount": 40},
+            {"address": "acct-a2", "owner": "wallet-a", "amount": 20},
+        ]),
+        _holder_page(2, 3, [
+            {"address": "acct-b1", "owner": "wallet-b", "amount": 40},
+        ]),
+    ])
+    async with respx.mock:
+        respx.get(_PROFILE).mock(return_value=httpx.Response(
+            200, json=[{"chainId": "solana", "tokenAddress": token}]
+        ))
+        respx.get(url__startswith=f"{_BASE}/tokens/v1/").mock(return_value=httpx.Response(
+            200, json=[_pair_payload(pair, token, quote, 10000)]
+        ))
+        summary = await _collect(
+            store, batch_size=30, holder_source=holder, holder_limit=1, holder_max_pages=2
+        )
+    assert summary.holder_candidates == 1 and summary.holder_succeeded == 1
+    assert summary.holder_failed == 0 and summary.holder_incomplete == 0
+    assert holder.requested == [(token, 1), (token, 2)]
+    evidence = store.security_evidence[0]
+    assert evidence[0:2] == (token, "helius")
+    assert evidence[2]["holder_scan"]["unique_owner_count"] == 2
+    assert evidence[2]["holder_scan"]["top10_holder_pct"] == "100"
+    assert "LP, burn" in evidence[2]["holder_scan"]["scope_note"]
+    assert sum(item["source"] == "helius" for item in store.payloads) == 2
+
+
+async def test_helius_capped_scan_keeps_holder_percentage_unknown() -> None:
+    token, quote, pair = address_for(741), address_for(742), address_for(743)
+    store = MemoryStore()
+    holder = _FakeHolderSource([_holder_page(1, 5, [
+        {"address": "acct-a", "owner": "wallet-a", "amount": 100},
+    ])])
+    async with respx.mock:
+        respx.get(_PROFILE).mock(return_value=httpx.Response(
+            200, json=[{"chainId": "solana", "tokenAddress": token}]
+        ))
+        respx.get(url__startswith=f"{_BASE}/tokens/v1/").mock(return_value=httpx.Response(
+            200, json=[_pair_payload(pair, token, quote, 10000)]
+        ))
+        summary = await _collect(
+            store, batch_size=30, holder_source=holder, holder_limit=1, holder_max_pages=1
+        )
+    assert summary.holder_incomplete == 1
+    assert store.security_evidence[0][2]["holder_scan"]["top10_holder_pct"] is None
+
+
 async def test_security_report_is_saved_and_linked_to_observed_token() -> None:
     token = address_for(701)
     quote = address_for(702)
@@ -481,6 +534,29 @@ async def test_invalid_security_payload_is_recorded_but_not_promoted_to_evidence
     assert store.security_evidence == []
 
 
+def _holder_page(page: int, total: int, token_accounts: list[dict]) -> FetchResult:
+    return FetchResult(
+        endpoint="/",
+        request_params={"method": "getTokenAccounts", "page": page},
+        http_status=200,
+        raw_body=b"{}",
+        parsed={"result": {"total": total, "limit": 2, "page": page,
+                            "token_accounts": token_accounts}},
+        parse_error=None,
+        transport_error=None,
+    )
+
+
+class _FakeHolderSource:
+    def __init__(self, pages: list[FetchResult]) -> None:
+        self.pages = pages
+        self.requested: list[tuple[str, int]] = []
+
+    async def fetch_token_accounts(self, mint: str, page: int = 1) -> FetchResult:
+        self.requested.append((mint, page))
+        return self.pages[page - 1]
+
+
 class _FakeSecuritySource:
     def __init__(self, result: FetchResult | None = None, error: Exception | None = None) -> None:
         self.result = result
@@ -499,6 +575,7 @@ class _FakeSecuritySource:
 async def _collect(
     store, *, batch_size: int, collection_id: uuid.UUID | None = None,
     security_source=None, security_limit: int = 0,
+    holder_source=None, holder_limit: int = 0, holder_max_pages: int = 20,
 ):
     config = DexScreenerConfig(
         base_url=_BASE,
@@ -523,6 +600,9 @@ async def _collect(
             clock=lambda: _WHEN,
             security_source=security_source,
             security_limit=security_limit,
+            holder_source=holder_source,
+            holder_limit=holder_limit,
+            holder_max_pages=holder_max_pages,
         )
 
 

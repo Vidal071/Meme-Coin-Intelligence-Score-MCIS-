@@ -14,7 +14,7 @@ from meme_coin_intelligence.quality.market_context import (
 
 _POSTGRES_DRIVER = "postgresql+psycopg://"
 # Bump when the sampling configuration changes meaning for stored runs.
-COLLECTOR_CONFIG_VERSION = "1"
+COLLECTOR_CONFIG_VERSION = "2"
 
 
 def _discover_env_file() -> Path | None:
@@ -72,6 +72,8 @@ class Settings(BaseSettings):
     helius_das_rate_limit_per_second: int = Field(default=1, ge=1, le=2)
     helius_token_accounts_page_size: int = Field(default=1000, ge=1, le=1000)
     helius_max_token_accounts_pages: int = Field(default=20, ge=1, le=1000)
+    helius_scan_enabled: bool = False
+    helius_max_tokens_per_run: int = Field(default=2, ge=0, le=10)
     # Our freshness window for a stored snapshot. This is not a DEX Screener limit.
     snapshot_max_age_seconds: int = Field(default=900, gt=0)
     pair_type_by_dex_id: dict[str, str] = Field(
