@@ -8,7 +8,13 @@ from tests.test_pair_batch import _seed, _session
 from tests.test_quality import _market
 
 from meme_coin_intelligence.api.app import create_app
-from meme_coin_intelligence.db.models import MCISEvaluation
+from meme_coin_intelligence.db.models import (
+    CollectionRun,
+    MCISEvaluation,
+    RawPayload,
+    Token,
+    TokenSecuritySnapshot,
+)
 from meme_coin_intelligence.services.pair_batch import record_pair_batch
 
 
@@ -53,9 +59,86 @@ def test_admin_evaluation_is_persisted_and_incomplete_data_stays_watch(test_sett
     )
     assert rejected_entry.status_code == 409
     assert rejected_entry.json()["detail"] == "evaluation_not_eligible_for_paper_entry"
+    with _session(test_settings) as session:
+        token_id = session.scalar(select(Token.id).where(Token.address == token))
+        session.add(
+            TokenSecuritySnapshot(
+                id=uuid.uuid4(),
+                token_id=token_id,
+                collection_id=collection_id,
+                raw_payload_id=raw_id,
+                provider="helius",
+                captured_at=now,
+                normalization_version=1,
+                normalized_evidence={
+                    "holder_scan": {"complete": True, "top10_holder_pct": "42"}
+                },
+            )
+        )
+        session.commit()
     ranking = client.get("/api/v1/mcis/rankings?limit=500")
     assert ranking.status_code == 200
-    assert any(row["token_address"] == token for row in ranking.json()["items"])
+    ranked_item = next(row for row in ranking.json()["items"] if row["token_address"] == token)
+    assert ranked_item["components"]["holders"] is None
+    assert ranked_item["holder_evidence"]["complete"] is True
+    assert ranked_item["holder_evidence"]["top10_holder_pct"] == "42"
+    assert ranked_item["score"] is None
+    assert ranked_item["signal"] == "WATCH"
+    assert ranked_item["risk_status"] == "UNKNOWN"
+    incomplete_run_id = uuid.uuid4()
+    incomplete_raw_id = uuid.uuid4()
+    with _session(test_settings) as session:
+        session.add(
+            CollectionRun(
+                collection_id=incomplete_run_id,
+                source="dexscreener",
+                started_at=now + timedelta(seconds=1),
+                finished_at=now + timedelta(seconds=2),
+                status="success",
+                candidates=1,
+                succeeded=1,
+                skipped=0,
+                failed=0,
+                error_summary=None,
+            )
+        )
+        session.add(
+            RawPayload(
+                id=incomplete_raw_id,
+                collection_id=incomplete_run_id,
+                source="helius",
+                endpoint="/getTokenAccounts",
+                request_params={"mint": token},
+                fetched_at=now,
+                http_status=200,
+                payload={},
+                payload_hash=uuid.uuid4().hex,
+            )
+        )
+        session.add(
+            TokenSecuritySnapshot(
+                id=uuid.uuid4(),
+                token_id=token_id,
+                collection_id=incomplete_run_id,
+                raw_payload_id=incomplete_raw_id,
+                provider="helius",
+                captured_at=now,
+                normalization_version=1,
+                normalized_evidence={
+                    "holder_scan": {
+                        "complete": False,
+                        "top10_holder_pct": None,
+                        "reason": "scan_incomplete",
+                    }
+                },
+            )
+        )
+        session.commit()
+    ranking = client.get("/api/v1/mcis/rankings?limit=500")
+    ranked_item = next(row for row in ranking.json()["items"] if row["token_address"] == token)
+    assert ranked_item["holder_evidence"]["complete"] is False
+    assert ranked_item["holder_evidence"]["top10_holder_pct"] is None
+    assert ranked_item["components"]["holders"] is None
     backtest = client.post(
         "/api/v1/mcis/backtest",
         headers={"X-Admin-Key": "test-admin-key"},

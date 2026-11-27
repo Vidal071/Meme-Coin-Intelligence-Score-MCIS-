@@ -9,10 +9,12 @@ from sqlalchemy.orm import Session
 from meme_coin_intelligence.analytics.mcis import MCISInput, evaluate_mcis
 from meme_coin_intelligence.analytics.ranking import RankedEvaluation, rank_evaluations
 from meme_coin_intelligence.db.models import (
+    CollectionRun,
     Pair,
     SnapshotMetric,
     Token,
     TokenPrimaryPair,
+    TokenSecuritySnapshot,
     TokenSnapshot,
 )
 
@@ -88,6 +90,12 @@ def current_rankings(
         .order_by(snapshot_ranked.c.captured_at.desc())
         .limit(max(limit * 3, limit))
     ).all()
+    holder_evidence = _latest_holder_evidence(
+        session,
+        [row[3] for row in rows],
+        moment=moment,
+        max_age_seconds=max_age_seconds,
+    )
     history_keys = {(row[3], row[4]) for row in rows}
     history_rows = []
     if history_keys:
@@ -152,7 +160,8 @@ def current_rankings(
                 sells_5m=current.sells if current else None,
                 market_fresh=is_fresh,
                 valid_token_and_pair=True,
-                # The collector does not yet ingest holder scans or candle structure.
+                # Holder data is exposed separately until LP/burn/escrow exclusions are defined.
+                # Security gates and candle structure remain unknown until independently sourced.
                 price_action_points=None,
             )
         )
@@ -167,6 +176,10 @@ def current_rankings(
         for address, pair, captured, price, token_id, snapshot_id, _, _ in results
     }
     by_address_result = {address: result for address, _, _, _, _, _, _, result in results}
+    by_address_holder = {
+        address: holder_evidence.get(token_id)
+        for address, _, _, _, token_id, _, _, _ in results
+    }
     return [
         {
             "rank": index,
@@ -182,12 +195,83 @@ def current_rankings(
             "risk_status": by_address_result[item.token_address].risk_status,
             "score_version": by_address_result[item.token_address].score_version,
             "components": by_address_result[item.token_address].components,
+            "holder_evidence": by_address_holder[item.token_address],
             "data_quality": by_address_result[item.token_address].data_quality,
             "reasons": list(by_address_result[item.token_address].reasons),
             "warnings": list(by_address_result[item.token_address].warnings),
         }
         for index, item in enumerate(ranked[:limit], start=1)
     ]
+
+
+
+def _latest_holder_evidence(
+    session: Session,
+    token_ids: list,
+    *,
+    moment: datetime,
+    max_age_seconds: int,
+) -> dict:
+    if not token_ids:
+        return {}
+    rows = session.scalars(
+        select(TokenSecuritySnapshot)
+        .join(CollectionRun, CollectionRun.collection_id == TokenSecuritySnapshot.collection_id)
+        .where(
+            TokenSecuritySnapshot.provider == "helius",
+            TokenSecuritySnapshot.token_id.in_(token_ids),
+            TokenSecuritySnapshot.captured_at >= moment - timedelta(seconds=max_age_seconds),
+            TokenSecuritySnapshot.captured_at <= moment,
+        )
+        .order_by(
+            TokenSecuritySnapshot.captured_at.desc(),
+            CollectionRun.started_at.desc(),
+        )
+    ).all()
+    latest_by_token: dict = {}
+    for evidence in rows:
+        if evidence.token_id in latest_by_token:
+            continue
+        # The latest scan wins even when incomplete; never fall back to an older complete scan.
+        latest_by_token[evidence.token_id] = evidence.normalized_evidence
+    result: dict = {}
+    for token_id, payload in latest_by_token.items():
+        if not isinstance(payload, dict):
+            continue
+        scan = payload.get("holder_scan")
+        if not isinstance(scan, dict) or not isinstance(scan.get("complete"), bool):
+            continue
+        percentage = scan.get("top10_holder_pct")
+        if scan["complete"]:
+            try:
+                value = (
+                    Decimal(percentage)
+                    if isinstance(percentage, (str, int)) and not isinstance(percentage, bool)
+                    else None
+                )
+            except (ValueError, ArithmeticError):
+                value = None
+            if value is None or not value.is_finite() or not Decimal(0) <= value <= Decimal(100):
+                continue
+            percentage = str(value)
+        else:
+            percentage = None
+        result[token_id] = {
+            "complete": scan["complete"],
+            "pages_fetched": _nonnegative_int(scan.get("pages_fetched")),
+            "account_count": _nonnegative_int(scan.get("account_count")),
+            "unique_owner_count": _nonnegative_int(scan.get("unique_owner_count")),
+            "top10_holder_pct": percentage,
+            "reason": scan.get("reason") if isinstance(scan.get("reason"), str) else None,
+            "scope_note": (
+                scan.get("scope_note") if isinstance(scan.get("scope_note"), str) else None
+            ),
+        }
+    return result
+
+
+def _nonnegative_int(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
 def _decimal(value: Decimal | None) -> str | None:
