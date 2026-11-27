@@ -486,6 +486,41 @@ async def test_mint_authorities_are_saved_as_separate_read_only_evidence() -> No
     assert store.payloads[-1]["source"] == "helius"
 
 
+async def test_capped_candle_collection_uses_selected_primary_pair() -> None:
+    token, quote, pair = address_for(761), address_for(762), address_for(763)
+    store = MemoryStore()
+    candles = _FakeCandleSource(
+        FetchResult(
+            endpoint=f"/networks/solana/pools/{pair}/ohlcv/minute",
+            request_params={"pool_address": pair, "mint": token},
+            http_status=200,
+            raw_body=b"{}",
+            parsed={"data": {"attributes": {"ohlcv_list": [
+                [60, 1, 2, 0.5, 1.5, 10],
+                [120, 1.5, 2, 1, 1.75, 12],
+            ]}}},
+            parse_error=None,
+            transport_error=None,
+        )
+    )
+    async with respx.mock:
+        respx.get(_PROFILE).mock(return_value=httpx.Response(
+            200, json=[{"chainId": "solana", "tokenAddress": token}]
+        ))
+        respx.get(url__startswith=f"{_BASE}/tokens/v1/").mock(return_value=httpx.Response(
+            200, json=[_pair_payload(pair, token, quote, 10000)]
+        ))
+        summary = await _collect(
+            store, batch_size=30, candle_source=candles, candle_limit=1
+        )
+    assert summary.candle_candidates == 1 and summary.candle_succeeded == 1
+    assert summary.candle_failed == 0 and summary.candles_stored == 2
+    assert candles.requested == [(pair, token)]
+    assert store.candles[0][0:2] == (token, pair)
+    assert store.candles[0][2].close == Decimal("1.5")
+    assert store.payloads[-1]["source"] == "geckoterminal"
+
+
 async def test_security_report_is_saved_and_linked_to_observed_token() -> None:
     token = address_for(701)
     quote = address_for(702)
@@ -626,11 +661,22 @@ class _FakeAuthoritySource:
         return self.result
 
 
+class _FakeCandleSource:
+    def __init__(self, result: FetchResult) -> None:
+        self.result = result
+        self.requested: list[tuple[str, str]] = []
+
+    async def fetch_minute_ohlcv(self, pair_address: str, mint: str) -> FetchResult:
+        self.requested.append((pair_address, mint))
+        return self.result
+
+
 async def _collect(
     store, *, batch_size: int, collection_id: uuid.UUID | None = None,
     security_source=None, security_limit: int = 0,
     holder_source=None, holder_limit: int = 0, holder_max_pages: int = 20,
     authority_source=None, authority_limit: int = 0,
+    candle_source=None, candle_limit: int = 0,
 ):
     config = DexScreenerConfig(
         base_url=_BASE,
@@ -660,6 +706,8 @@ async def _collect(
             holder_max_pages=holder_max_pages,
             authority_source=authority_source,
             authority_limit=authority_limit,
+            candle_source=candle_source,
+            candle_limit=candle_limit,
         )
 
 
@@ -676,6 +724,7 @@ class MemoryStore:
         self._snapshots: set[tuple[str, uuid.UUID]] = set()
         self.primary: list[dict[str, object]] = []
         self.security_evidence: list[tuple[str, str, dict | None]] = []
+        self.candles: list[tuple[str, str, object]] = []
 
     def begin_run(self, collection_id: uuid.UUID, started_at: datetime) -> None:
         return None
@@ -705,6 +754,12 @@ class MemoryStore:
     ) -> bool:
         self.security_evidence.append((token_address, provider, normalized_evidence))
         return True
+
+    def save_candles(
+        self, collection_id, token_address, pair_address, raw_payload_id, observed_at, candles
+    ) -> int:
+        self.candles.extend((token_address, pair_address, candle) for candle in candles)
+        return len(candles)
 
     def record_primary_decision(
         self, collection_id, observations, decision, field: str = "primary_pair"

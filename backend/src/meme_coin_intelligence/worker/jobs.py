@@ -13,6 +13,10 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from meme_coin_intelligence.collectors.dexscreener import DexScreenerClient, DexScreenerConfig
+from meme_coin_intelligence.collectors.geckoterminal import (
+    GeckoTerminalClient,
+    GeckoTerminalConfig,
+)
 from meme_coin_intelligence.collectors.helius import HeliusClient, HeliusConfig
 from meme_coin_intelligence.collectors.labels import (
     DEXSCREENER_OBSERVATION_LABEL,
@@ -221,6 +225,12 @@ async def _collect(
         and settings.helius_max_tokens_per_run > 0
         else None
     )
+    candle_client = (
+        GeckoTerminalClient(GeckoTerminalConfig.from_settings(settings))
+        if settings.geckoterminal_scan_enabled
+        and settings.geckoterminal_max_tokens_per_run > 0
+        else None
+    )
     if settings.helius_scan_enabled and not settings.helius_api_key:
         logger.warning("helius holder scan skipped: API key is not configured")
     try:
@@ -240,6 +250,8 @@ async def _collect(
             holder_max_pages=settings.helius_max_token_accounts_pages,
             authority_source=holder_client,
             authority_limit=settings.helius_max_tokens_per_run,
+            candle_source=candle_client,
+            candle_limit=settings.geckoterminal_max_tokens_per_run,
         )
     finally:
         if owns_client:
@@ -248,6 +260,8 @@ async def _collect(
             await security_client.aclose()
         if holder_client is not None:
             await holder_client.aclose()
+        if candle_client is not None:
+            await candle_client.aclose()
 
 
 def engine_from_settings(settings: Settings) -> Engine:

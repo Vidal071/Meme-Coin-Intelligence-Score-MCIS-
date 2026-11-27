@@ -15,7 +15,7 @@ def _config(**overrides: object) -> GeckoTerminalConfig:
     values: dict[str, object] = {
         "base_url": "https://api.geckoterminal.com/api/v2",
         "rate_limit_per_minute": 1000,
-        "candle_limit": 10,
+        "candle_limit": 15,
         "timeout_seconds": 1,
         "max_retry": 1,
         "retry_initial_seconds": 0,
@@ -35,13 +35,13 @@ def test_geckoterminal_settings_are_capped_and_disabled_by_default() -> None:
     assert settings.geckoterminal_rate_limit_per_minute == 5
     assert settings.geckoterminal_scan_enabled is False
     assert settings.geckoterminal_max_tokens_per_run == 5
-    assert settings.geckoterminal_candle_limit == 10
+    assert settings.geckoterminal_candle_limit == 15
 
 
 async def test_fetch_minute_ohlcv_pins_version_and_selects_token_in_usd() -> None:
     url = (
         "https://api.geckoterminal.com/api/v2/networks/solana/pools/Pool123/"
-        "ohlcv/minute?aggregate=1&limit=10&currency=usd&token=Mint456"
+        "ohlcv/minute?aggregate=1&limit=15&currency=usd&token=Mint456"
         "&include_empty_intervals=false"
     )
     async with respx.mock:

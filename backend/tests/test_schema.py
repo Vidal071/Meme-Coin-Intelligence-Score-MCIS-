@@ -8,11 +8,14 @@ import pytest
 from sqlalchemy import delete, insert, select, text, update
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.orm import Session
 
+from meme_coin_intelligence.analytics.candles import MinuteCandle
 from meme_coin_intelligence.collectors.source import FetchResult
 from meme_coin_intelligence.core.config import Settings
 from meme_coin_intelligence.db.models import (
     CollectionRun,
+    MarketCandle,
     Pair,
     RawPayload,
     SnapshotMetric,
@@ -117,6 +120,92 @@ def test_security_evidence_is_append_only_and_keeps_unknown_fields_null(db: Conn
                 .where(TokenSecuritySnapshot.id == evidence_id)
                 .values(provider="changed")
             )
+
+
+def test_market_candle_is_append_only_and_keeps_missing_values_null(db: Connection) -> None:
+    graph = _seed_snapshot(db)
+    candle_id = uuid.uuid4()
+    db.execute(
+        insert(MarketCandle).values(
+            id=candle_id,
+            token_id=graph["token_id"],
+            pair_id=graph["pair_id"],
+            collection_id=graph["collection_id"],
+            raw_payload_id=graph["raw_payload_id"],
+            provider="geckoterminal",
+            interval="1m",
+            opened_at=_CAPTURED_AT,
+            observed_at=_CAPTURED_AT,
+            open=Decimal("-1"),
+            high=None,
+            low=None,
+            close=None,
+            volume=None,
+            quality_flags=["open_negative", "high_missing_or_invalid"],
+            normalization_version=1,
+        )
+    )
+    row = db.execute(
+        select(
+            MarketCandle.open,
+            MarketCandle.high,
+            MarketCandle.close,
+            MarketCandle.quality_flags,
+        ).where(MarketCandle.id == candle_id)
+    ).one()
+    assert row.open == Decimal("-1")
+    assert row.high is None and row.close is None
+    assert row.quality_flags == ["open_negative", "high_missing_or_invalid"]
+    with pytest.raises(DBAPIError):
+        with db.begin_nested():
+            db.execute(
+                update(MarketCandle).where(MarketCandle.id == candle_id).values(close=1)
+            )
+
+
+def test_collection_store_links_minute_candles_to_raw_provider_response(db: Connection) -> None:
+    graph = _seed_snapshot(db)
+    token_address = db.execute(
+        select(Token.address).where(Token.id == graph["token_id"])
+    ).scalar_one()
+    pair_address = db.execute(
+        select(Pair.pair_address).where(Pair.id == graph["pair_id"])
+    ).scalar_one()
+    candle = MinuteCandle(
+        opened_at=_CAPTURED_AT,
+        open=Decimal("1"),
+        high=Decimal("2"),
+        low=Decimal("0.5"),
+        close=Decimal("1.5"),
+        volume=Decimal("10"),
+        quality_flags=(),
+    )
+    store = SqlCollectionStore(Session(bind=db))
+    count = store.save_candles(
+        graph["collection_id"],
+        token_address,
+        pair_address,
+        graph["raw_payload_id"],
+        _CAPTURED_AT,
+        [candle],
+    )
+    assert count == 1
+    assert store.save_candles(
+        graph["collection_id"],
+        token_address,
+        pair_address,
+        graph["raw_payload_id"],
+        _CAPTURED_AT,
+        [candle],
+    ) == 0
+    row = db.execute(
+        select(MarketCandle.provider, MarketCandle.close, MarketCandle.quality_flags).where(
+            MarketCandle.token_id == graph["token_id"]
+        )
+    ).one()
+    assert row.provider == "geckoterminal"
+    assert row.close == Decimal("1.5")
+    assert row.quality_flags is None
 
 
 def test_collection_store_links_raw_rugcheck_payload_to_token_evidence(db: Connection) -> None:

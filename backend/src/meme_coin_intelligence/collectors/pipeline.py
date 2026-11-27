@@ -9,11 +9,14 @@ from decimal import Decimal
 from typing import Any
 
 from meme_coin_intelligence.analytics.authorities import normalize_mint_authorities
+from meme_coin_intelligence.analytics.candles import normalize_minute_candles
 from meme_coin_intelligence.analytics.holders import aggregate_token_account_pages
 from meme_coin_intelligence.collectors.batching import chunk_addresses
+from meme_coin_intelligence.collectors.geckoterminal import GeckoTerminalClient
 from meme_coin_intelligence.collectors.helius import HeliusClient
 from meme_coin_intelligence.collectors.labels import (
     DEXSCREENER_OBSERVATION_LABEL,
+    GECKOTERMINAL_SOURCE,
     HELIUS_SOURCE,
     RUGCHECK_SOURCE,
     SOLANA_RPC_SOURCE,
@@ -53,6 +56,10 @@ class CollectionSummary:
     authority_candidates: int = 0
     authority_succeeded: int = 0
     authority_failed: int = 0
+    candle_candidates: int = 0
+    candle_succeeded: int = 0
+    candle_failed: int = 0
+    candles_stored: int = 0
 
 
 async def collect_observed_profiles(
@@ -70,6 +77,8 @@ async def collect_observed_profiles(
     holder_max_pages: int = 20,
     authority_source: HeliusClient | None = None,
     authority_limit: int = 0,
+    candle_source: GeckoTerminalClient | None = None,
+    candle_limit: int = 0,
 ) -> CollectionSummary:
     """Record tokens observed on the DEX Screener profile feed, then their pairs."""
     now = clock or (lambda: datetime.now(UTC))
@@ -123,6 +132,7 @@ async def collect_observed_profiles(
         skip_notes: list[dict[str, Any]] = []
         succeeded = 0
         failed = 0
+        selected_pairs: dict[str, str] = {}
         processed = 0
         shutdown = False
         for batch in chunk_addresses(kept, batch_size):
@@ -160,11 +170,12 @@ async def collect_observed_profiles(
                     if store.save_pair(run_id, stored.raw_payload_id, observation, now())
                 ]
                 succeeded += 1
+                normalized = [_normalized(item) for item in observations]
+                primary_v2 = resolve_primary_v2(address, normalized)
+                if primary_v2.status == "selected" and primary_v2.pair_address:
+                    selected_pairs[address] = primary_v2.pair_address
                 if saved:
-                    normalized = [_normalized(item) for item in saved]
-                    store.record_primary_decision(
-                        run_id, saved, resolve_primary_v2(address, normalized)
-                    )
+                    store.record_primary_decision(run_id, saved, primary_v2)
                     store.record_primary_decision(
                         run_id,
                         saved,
@@ -345,6 +356,60 @@ async def collect_observed_profiles(
                             "detail": evidence["reason"],
                         }
                     )
+        candle_targets = (
+            [address for address in kept if address in selected_pairs][: max(0, candle_limit)]
+            if candle_source is not None
+            else []
+        )
+        candle_candidates = len(candle_targets)
+        candle_succeeded = 0
+        candle_failed = 0
+        candles_stored = 0
+        if candle_source is not None:
+            for address in candle_targets:
+                if _requested(should_stop):
+                    notes.append({"reason": "shutdown"})
+                    break
+                pair_address = selected_pairs[address]
+                try:
+                    fetched_candles = await candle_source.fetch_minute_ohlcv(
+                        pair_address, address
+                    )
+                except Exception as exc:
+                    candle_failed += 1
+                    notes.append(
+                        {
+                            "reason": "candle_fetch_error",
+                            "token_address": address,
+                            "error_type": type(exc).__name__,
+                        }
+                    )
+                    continue
+                stored_candles = store.save_response(
+                    run_id, fetched_candles, now(), source=GECKOTERMINAL_SOURCE
+                )
+                candles = normalize_minute_candles(fetched_candles.parsed)
+                if (
+                    fetched_candles.http_status is None
+                    or not 200 <= fetched_candles.http_status < 300
+                    or fetched_candles.transport_error is not None
+                    or fetched_candles.parse_error is not None
+                    or not candles
+                ):
+                    candle_failed += 1
+                    notes.append(
+                        {"reason": "candle_response_invalid", "token_address": address}
+                    )
+                    continue
+                candles_stored += store.save_candles(
+                    run_id,
+                    address,
+                    pair_address,
+                    stored_candles.raw_payload_id,
+                    now(),
+                    candles,
+                )
+                candle_succeeded += 1
         if shutdown or _requested(should_stop):
             notes.append({"reason": "shutdown"})
         return _close(
@@ -366,6 +431,10 @@ async def collect_observed_profiles(
             authority_candidates=authority_candidates,
             authority_succeeded=authority_succeeded,
             authority_failed=authority_failed,
+            candle_candidates=candle_candidates,
+            candle_succeeded=candle_succeeded,
+            candle_failed=candle_failed,
+            candles_stored=candles_stored,
         )
     finally:
         reset_collection_id(token)
@@ -391,9 +460,15 @@ def _close(
     authority_candidates: int = 0,
     authority_succeeded: int = 0,
     authority_failed: int = 0,
+    candle_candidates: int = 0,
+    candle_succeeded: int = 0,
+    candle_failed: int = 0,
+    candles_stored: int = 0,
 ) -> CollectionSummary:
     status = _status(
-        succeeded, failed + security_failed + holder_failed + authority_failed, notes
+        succeeded,
+        failed + security_failed + holder_failed + authority_failed + candle_failed,
+        notes,
     )
     summary = None if not notes else json.dumps(
         {"notes": notes, "label": DEXSCREENER_OBSERVATION_LABEL}
@@ -430,6 +505,10 @@ def _close(
         authority_candidates=authority_candidates,
         authority_succeeded=authority_succeeded,
         authority_failed=authority_failed,
+        candle_candidates=candle_candidates,
+        candle_succeeded=candle_succeeded,
+        candle_failed=candle_failed,
+        candles_stored=candles_stored,
     )
 
 

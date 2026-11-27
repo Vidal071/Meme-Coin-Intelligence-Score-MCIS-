@@ -192,6 +192,49 @@ class TokenSnapshot(Base):
     )
 
 
+class MarketCandle(Base):
+    """Append-only one-minute OHLCV observations from a market-data provider."""
+
+    __tablename__ = "market_candles"
+    __table_args__ = (
+        CheckConstraint("interval = '1m'", name="ck_market_candles_interval"),
+        CheckConstraint("normalization_version > 0", name="ck_market_candles_version_positive"),
+        UniqueConstraint(
+            "collection_id", "pair_id", "interval", "opened_at",
+            name="uq_market_candles_collection_pair_open",
+        ),
+        Index("ix_market_candles_pair_open", "pair_id", "opened_at"),
+        Index("ix_market_candles_token_open", "token_id", "opened_at"),
+        Index("ix_market_candles_raw_payload_id", "raw_payload_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    token_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("tokens.id", ondelete="RESTRICT"), nullable=False
+    )
+    pair_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("pairs.id", ondelete="RESTRICT"), nullable=False
+    )
+    collection_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("collection_runs.collection_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    raw_payload_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("raw_payloads.id", ondelete="RESTRICT"), nullable=False
+    )
+    provider: Mapped[str] = mapped_column(Text, nullable=False)
+    interval: Mapped[str] = mapped_column(Text, nullable=False)
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    open: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
+    high: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
+    low: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
+    close: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
+    volume: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
+    quality_flags: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    normalization_version: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
 class TokenSecuritySnapshot(Base):
     """Append-only link from a token and collection run to provider security evidence."""
 

@@ -14,7 +14,7 @@ from meme_coin_intelligence.quality.market_context import (
 
 _POSTGRES_DRIVER = "postgresql+psycopg://"
 # Bump when sampling or evidence normalization meaning changes for stored runs.
-COLLECTOR_CONFIG_VERSION = "5"
+COLLECTOR_CONFIG_VERSION = "6"
 
 
 def _discover_env_file() -> Path | None:
@@ -80,7 +80,7 @@ class Settings(BaseSettings):
     geckoterminal_rate_limit_per_minute: int = Field(default=5, ge=1, le=10)
     geckoterminal_scan_enabled: bool = False
     geckoterminal_max_tokens_per_run: int = Field(default=5, ge=0, le=10)
-    geckoterminal_candle_limit: int = Field(default=10, ge=2, le=1000)
+    geckoterminal_candle_limit: int = Field(default=15, ge=2, le=1000)
     # Our freshness window for a stored snapshot. This is not a DEX Screener limit.
     snapshot_max_age_seconds: int = Field(default=900, gt=0)
     pair_type_by_dex_id: dict[str, str] = Field(

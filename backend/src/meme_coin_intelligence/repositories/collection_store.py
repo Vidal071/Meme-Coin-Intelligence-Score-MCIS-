@@ -13,12 +13,14 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from meme_coin_intelligence.collectors.labels import DEXSCREENER_SOURCE
+from meme_coin_intelligence.analytics.candles import MinuteCandle
+from meme_coin_intelligence.collectors.labels import DEXSCREENER_SOURCE, GECKOTERMINAL_SOURCE
 from meme_coin_intelligence.collectors.normalize import NORMALIZATION_VERSION, PairObservation
 from meme_coin_intelligence.collectors.source import FetchResult
 from meme_coin_intelligence.db.models import (
     CollectionRun,
     DataQualityFlag,
+    MarketCandle,
     Pair,
     RawPayload,
     SnapshotMetric,
@@ -70,6 +72,17 @@ class CollectionStore(Protocol):
         captured_at: datetime,
     ) -> bool:
         """Insert the snapshot when this pair is new for the run."""
+
+    def save_candles(
+        self,
+        collection_id: uuid.UUID,
+        token_address: str,
+        pair_address: str,
+        raw_payload_id: uuid.UUID,
+        observed_at: datetime,
+        candles: list[MinuteCandle],
+    ) -> int:
+        """Insert append-only normalized candles linked to their raw response."""
 
     def record_primary_decision(
         self,
@@ -265,6 +278,57 @@ class SqlCollectionStore:
             )
         self._session.flush()
         return True
+
+    def save_candles(
+        self,
+        collection_id: uuid.UUID,
+        token_address: str,
+        pair_address: str,
+        raw_payload_id: uuid.UUID,
+        observed_at: datetime,
+        candles: list[MinuteCandle],
+    ) -> int:
+        identity = self._session.execute(
+            select(Token.id, Pair.id)
+            .join(Pair, Pair.base_token_id == Token.id)
+            .where(
+                Token.chain == "solana",
+                Token.address == token_address,
+                Pair.chain == "solana",
+                Pair.pair_address == pair_address,
+            )
+        ).one_or_none()
+        if identity is None:
+            raise LookupError("selected Solana token/pair does not exist")
+        token_id, pair_id = identity
+        inserted = 0
+        for candle in candles:
+            statement = (
+                pg_insert(MarketCandle)
+                .values(
+                    id=uuid.uuid4(),
+                    token_id=token_id,
+                    pair_id=pair_id,
+                    collection_id=collection_id,
+                    raw_payload_id=raw_payload_id,
+                    provider=GECKOTERMINAL_SOURCE,
+                    interval="1m",
+                    opened_at=candle.opened_at,
+                    observed_at=observed_at,
+                    open=candle.open,
+                    high=candle.high,
+                    low=candle.low,
+                    close=candle.close,
+                    volume=candle.volume,
+                    quality_flags=list(candle.quality_flags) or None,
+                    normalization_version=1,
+                )
+                .on_conflict_do_nothing(constraint="uq_market_candles_collection_pair_open")
+                .returning(MarketCandle.id)
+            )
+            inserted += self._session.execute(statement).scalar_one_or_none() is not None
+        self._session.flush()
+        return inserted
 
     def _add_flag(
         self,
