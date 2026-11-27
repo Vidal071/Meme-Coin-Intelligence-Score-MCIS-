@@ -1,0 +1,408 @@
+"""Schema constraints for the research tables."""
+
+import uuid
+from datetime import UTC, datetime
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import delete, insert, select, text, update
+from sqlalchemy.engine import Connection
+from sqlalchemy.exc import DBAPIError, IntegrityError
+
+from meme_coin_intelligence.core.config import Settings
+from meme_coin_intelligence.db.models import (
+    CollectionRun,
+    Pair,
+    RawPayload,
+    SnapshotMetric,
+    Token,
+    TokenOutcome,
+    TokenPrimaryPair,
+    TokenRole,
+    TokenSnapshot,
+)
+from meme_coin_intelligence.db.session import create_db_engine
+
+_CAPTURED_AT = datetime(2026, 11, 2, 7, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def db(test_settings: Settings):
+    engine = create_db_engine(test_settings.database_url)
+    connection = engine.connect()
+    transaction = connection.begin()
+    try:
+        yield connection
+    finally:
+        transaction.rollback()
+        connection.close()
+        engine.dispose()
+
+
+def test_collection_run_id_is_unique(db: Connection) -> None:
+    run_id = uuid.uuid4()
+    _insert_run(db, run_id, "success")
+    with pytest.raises(IntegrityError):
+        with db.begin_nested():
+            _insert_run(db, run_id, "failed")
+
+
+def test_closed_collection_status_rejects_an_unknown_value(db: Connection) -> None:
+    with pytest.raises(IntegrityError):
+        with db.begin_nested():
+            _insert_run(db, uuid.uuid4(), "finished")
+
+
+def test_pair_type_rejects_an_undocumented_label(db: Connection) -> None:
+    base_id = _insert_token(db)
+    quote_id = _insert_token(db)
+    with pytest.raises(IntegrityError):
+        with db.begin_nested():
+            _insert_pair(db, base_id, quote_id, pair_type="orderbook")
+
+
+def test_token_role_rejects_an_unknown_side(db: Connection) -> None:
+    token_id = _insert_token(db)
+    with pytest.raises(IntegrityError):
+        with db.begin_nested():
+            db.execute(insert(TokenRole).values(token_id=token_id, role="trader"))
+
+
+def test_token_chain_address_is_unique(db: Connection) -> None:
+    address = f"mint-{uuid.uuid4().hex}"
+    _insert_token(db, address=address)
+    with pytest.raises(IntegrityError):
+        with db.begin_nested():
+            _insert_token(db, address=address)
+
+
+def test_pair_chain_and_pair_address_are_unique(db: Connection) -> None:
+    base_id = _insert_token(db)
+    quote_id = _insert_token(db)
+    pair_address = f"pair-{uuid.uuid4().hex}"
+    _insert_pair(db, base_id, quote_id, pair_address=pair_address)
+    with pytest.raises(IntegrityError):
+        with db.begin_nested():
+            _insert_pair(db, base_id, quote_id, pair_address=pair_address)
+
+
+def test_snapshot_pair_and_collection_are_unique(db: Connection) -> None:
+    graph = _seed_snapshot(db)
+    with pytest.raises(IntegrityError):
+        with db.begin_nested():
+            _insert_snapshot(db, graph, snapshot_id=uuid.uuid4())
+
+
+def test_pair_rejects_unknown_base_token(db: Connection) -> None:
+    quote_id = _insert_token(db)
+    with pytest.raises(IntegrityError):
+        with db.begin_nested():
+            _insert_pair(db, uuid.uuid4(), quote_id)
+
+
+def test_metric_rejects_unknown_snapshot(db: Connection) -> None:
+    with pytest.raises(IntegrityError):
+        with db.begin_nested():
+            db.execute(
+                text(
+                    """
+                    INSERT INTO snapshot_metrics (snapshot_id, "window", volume)
+                    VALUES (:snapshot_id, '5m', NULL)
+                    """
+                ),
+                {"snapshot_id": uuid.uuid4()},
+            )
+
+
+def test_market_numbers_are_nullable_without_zero_default(db: Connection) -> None:
+    defaults = db.execute(
+        text(
+            """
+            SELECT table_name, column_name, column_default, is_nullable
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND (
+                (table_name = 'token_snapshots' AND column_name IN ('price', 'liquidity'))
+                OR (
+                    table_name = 'snapshot_metrics'
+                    AND column_name IN ('price_change', 'volume', 'buys', 'sells')
+                )
+                OR (
+                    table_name = 'token_outcomes'
+                    AND column_name IN ('liquidity_drop_pct', 'price_drop_pct', 'label')
+                )
+              )
+            """
+        )
+    ).all()
+    assert defaults
+    for row in defaults:
+        assert row.column_default is None
+        assert row.is_nullable == "YES"
+
+    graph = _seed_snapshot(db, price=None, liquidity=None)
+    stored = db.execute(
+        select(TokenSnapshot.price, TokenSnapshot.liquidity).where(
+            TokenSnapshot.id == graph["snapshot_id"]
+        )
+    ).one()
+    assert stored.price is None
+    assert stored.liquidity is None
+
+    metric = db.execute(
+        text(
+            """
+            SELECT price_change, volume, buys, sells
+            FROM snapshot_metrics
+            WHERE snapshot_id = :snapshot_id AND "window" = '5m'
+            """
+        ),
+        {"snapshot_id": graph["snapshot_id"]},
+    ).one()
+    assert metric.price_change is None
+    assert metric.volume is None
+    assert metric.buys is None
+    assert metric.sells is None
+
+
+def test_negative_price_is_stored_on_insert(db: Connection) -> None:
+    graph = _seed_snapshot(db, price=Decimal("-1"), liquidity=Decimal("-5"))
+    stored = db.execute(
+        select(TokenSnapshot.price, TokenSnapshot.liquidity).where(
+            TokenSnapshot.id == graph["snapshot_id"]
+        )
+    ).one()
+    assert stored.price == Decimal("-1")
+    assert stored.liquidity == Decimal("-5")
+
+
+def test_token_snapshots_reject_update_and_delete(db: Connection) -> None:
+    graph = _seed_snapshot(db, price=Decimal("-1"))
+    with pytest.raises(DBAPIError, match="append-only"):
+        with db.begin_nested():
+            db.execute(
+                update(TokenSnapshot)
+                .where(TokenSnapshot.id == graph["snapshot_id"])
+                .values(normalization_version=99)
+            )
+    with pytest.raises(DBAPIError, match="append-only"):
+        with db.begin_nested():
+            db.execute(delete(TokenSnapshot).where(TokenSnapshot.id == graph["snapshot_id"]))
+    with pytest.raises(DBAPIError, match="append-only"):
+        with db.begin_nested():
+            db.execute(text("TRUNCATE token_snapshots CASCADE"))
+
+    stored = db.execute(
+        select(TokenSnapshot.normalization_version, TokenSnapshot.price).where(
+            TokenSnapshot.id == graph["snapshot_id"]
+        )
+    ).one()
+    assert stored.normalization_version == 1
+    assert stored.price == Decimal("-1")
+
+
+def test_token_primary_pairs_reject_update_and_delete(db: Connection) -> None:
+    token_id = _insert_token(db)
+    collection_id = uuid.uuid4()
+    _insert_run(db, collection_id, "success")
+    row_id = uuid.uuid4()
+    db.execute(
+        insert(TokenPrimaryPair).values(
+            id=row_id,
+            token_id=token_id,
+            collection_id=collection_id,
+            pair_id=None,
+            pair_address=None,
+            status="unresolved",
+            rule="base_liquidity_v2",
+            decision_reason="no_base_pair",
+            liquidity_known=False,
+            recorded_at=_CAPTURED_AT,
+        )
+    )
+    with pytest.raises(DBAPIError, match="append-only"):
+        with db.begin_nested():
+            db.execute(
+                update(TokenPrimaryPair)
+                .where(TokenPrimaryPair.id == row_id)
+                .values(decision_reason="changed")
+            )
+    with pytest.raises(DBAPIError, match="append-only"):
+        with db.begin_nested():
+            db.execute(delete(TokenPrimaryPair).where(TokenPrimaryPair.id == row_id))
+    with pytest.raises(DBAPIError, match="append-only"):
+        with db.begin_nested():
+            db.execute(text("TRUNCATE token_primary_pairs"))
+    stored = db.execute(
+        select(TokenPrimaryPair.decision_reason, TokenPrimaryPair.liquidity_known).where(
+            TokenPrimaryPair.id == row_id
+        )
+    ).one()
+    assert stored.decision_reason == "no_base_pair"
+    assert stored.liquidity_known is False
+
+
+def test_required_token_address_rejects_null(db: Connection) -> None:
+    with pytest.raises(IntegrityError):
+        with db.begin_nested():
+            db.execute(insert(Token).values(id=uuid.uuid4(), chain="solana", address=None))
+
+
+def test_transaction_rollback_discards_inserted_token(test_settings: Settings) -> None:
+    engine = create_db_engine(test_settings.database_url)
+    token_id = uuid.uuid4()
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        connection.execute(
+            insert(Token).values(id=token_id, chain="solana", address=f"roll-{token_id.hex}")
+        )
+        transaction.rollback()
+        found = connection.execute(
+            select(Token.id).where(Token.id == token_id)
+        ).scalar_one_or_none()
+    engine.dispose()
+    assert found is None
+
+
+def _insert_run(connection: Connection, run_id: uuid.UUID, status: str) -> None:
+    connection.execute(
+        insert(CollectionRun).values(
+            collection_id=run_id,
+            source="dexscreener",
+            started_at=_CAPTURED_AT,
+            finished_at=_CAPTURED_AT,
+            status=status,
+            candidates=1,
+            succeeded=1,
+            skipped=0,
+            failed=0,
+            error_summary=None,
+        )
+    )
+
+
+def _insert_token(connection: Connection, address: str | None = None) -> uuid.UUID:
+    token_id = uuid.uuid4()
+    connection.execute(
+        insert(Token).values(
+            id=token_id,
+            chain="solana",
+            address=address or f"mint-{token_id.hex}",
+        )
+    )
+    return token_id
+
+
+def _insert_pair(
+    connection: Connection,
+    base_token_id: uuid.UUID,
+    quote_token_id: uuid.UUID,
+    pair_address: str | None = None,
+    pair_type: str = "unknown",
+) -> uuid.UUID:
+    pair_id = uuid.uuid4()
+    connection.execute(
+        insert(Pair).values(
+            id=pair_id,
+            chain="solana",
+            pair_address=pair_address or f"pair-{pair_id.hex}",
+            base_token_id=base_token_id,
+            quote_token_id=quote_token_id,
+            dex_id="raydium",
+            pair_type=pair_type,
+        )
+    )
+    return pair_id
+
+
+def _seed_snapshot(
+    connection: Connection,
+    price: Decimal | None = None,
+    liquidity: Decimal | None = None,
+) -> dict[str, uuid.UUID]:
+    base_id = _insert_token(connection)
+    quote_id = _insert_token(connection)
+    pair_id = _insert_pair(connection, base_id, quote_id)
+    collection_id = uuid.uuid4()
+    connection.execute(
+        insert(CollectionRun).values(
+            collection_id=collection_id,
+            source="dexscreener",
+            started_at=_CAPTURED_AT,
+            finished_at=None,
+            status="started",
+            candidates=1,
+            succeeded=0,
+            skipped=0,
+            failed=0,
+            error_summary=None,
+        )
+    )
+    raw_payload_id = uuid.uuid4()
+    connection.execute(
+        insert(RawPayload).values(
+            id=raw_payload_id,
+            collection_id=collection_id,
+            source="dexscreener",
+            endpoint="/tokens/v1/solana/{addresses}",
+            request_params=None,
+            fetched_at=_CAPTURED_AT,
+            http_status=200,
+            payload={},
+            payload_hash=uuid.uuid4().hex,
+        )
+    )
+    snapshot_id = uuid.uuid4()
+    graph = {
+        "token_id": base_id,
+        "pair_id": pair_id,
+        "collection_id": collection_id,
+        "raw_payload_id": raw_payload_id,
+        "snapshot_id": snapshot_id,
+    }
+    _insert_snapshot(connection, graph, snapshot_id=snapshot_id, price=price, liquidity=liquidity)
+    connection.execute(
+        insert(SnapshotMetric).values(
+            snapshot_id=snapshot_id,
+            window="5m",
+            price_change=None,
+            volume=None,
+            buys=None,
+            sells=None,
+        )
+    )
+    connection.execute(
+        insert(TokenOutcome).values(
+            id=uuid.uuid4(),
+            token_id=base_id,
+            evaluated_at=_CAPTURED_AT,
+            horizon="24h",
+            liquidity_drop_pct=None,
+            price_drop_pct=None,
+            label=None,
+        )
+    )
+    return graph
+
+
+def _insert_snapshot(
+    connection: Connection,
+    graph: dict[str, uuid.UUID],
+    snapshot_id: uuid.UUID | None = None,
+    price: Decimal | None = None,
+    liquidity: Decimal | None = None,
+) -> None:
+    connection.execute(
+        insert(TokenSnapshot).values(
+            id=snapshot_id or uuid.uuid4(),
+            token_id=graph["token_id"],
+            pair_id=graph["pair_id"],
+            collection_id=graph["collection_id"],
+            captured_at=_CAPTURED_AT,
+            source_timestamp=None,
+            raw_payload_id=graph["raw_payload_id"],
+            normalization_version=1,
+            price=price,
+            liquidity=liquidity,
+        )
+    )

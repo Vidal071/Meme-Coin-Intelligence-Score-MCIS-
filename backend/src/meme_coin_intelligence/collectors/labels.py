@@ -1,0 +1,4 @@
+"""Wording for the DEX Screener observation feed."""
+
+DEXSCREENER_OBSERVATION_LABEL = "token teramati dari feed DEX Screener"
+DEXSCREENER_SOURCE = "dexscreener"
