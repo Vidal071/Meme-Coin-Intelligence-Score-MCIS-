@@ -66,6 +66,12 @@ class Settings(BaseSettings):
     rugcheck_api_key: str = ""
     rugcheck_scan_enabled: bool = False
     rugcheck_max_tokens_per_run: int = Field(default=10, ge=0, le=30)
+    helius_base_url: str = "https://mainnet.helius-rpc.com"
+    helius_api_key: str = ""
+    # Helius Free DAS allowance is 2 requests/second; this project starts at 1 req/s.
+    helius_das_rate_limit_per_second: int = Field(default=1, ge=1, le=2)
+    helius_token_accounts_page_size: int = Field(default=1000, ge=1, le=1000)
+    helius_max_token_accounts_pages: int = Field(default=20, ge=1, le=1000)
     # Our freshness window for a stored snapshot. This is not a DEX Screener limit.
     snapshot_max_age_seconds: int = Field(default=900, gt=0)
     pair_type_by_dex_id: dict[str, str] = Field(
