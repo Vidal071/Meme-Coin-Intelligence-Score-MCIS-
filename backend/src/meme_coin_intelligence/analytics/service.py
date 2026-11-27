@@ -161,6 +161,7 @@ def current_rankings(
         previous = metric_by_snapshot.get((previous_id, "5m")) if previous_id else None
         age = moment - captured_at
         is_fresh = timedelta(0) <= age <= timedelta(seconds=max_age_seconds)
+        mint_authorities = authority_evidence.get(token_id)
         evaluation = evaluate_mcis(
             MCISInput(
                 price_usd=price,
@@ -171,6 +172,12 @@ def current_rankings(
                 sells_5m=current.sells if current else None,
                 market_fresh=is_fresh,
                 valid_token_and_pair=True,
+                mint_authority_revoked=_authority_revoked(
+                    mint_authorities, "mint_authority_revoked"
+                ),
+                freeze_authority_revoked=_authority_revoked(
+                    mint_authorities, "freeze_authority_revoked"
+                ),
                 # Holder data is exposed separately until LP/burn/escrow exclusions are defined.
                 # Security gates and candle structure remain unknown until independently sourced.
                 price_action_points=None,
@@ -363,6 +370,13 @@ def _latest_authority_evidence(
 
 def _nonnegative_int(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _authority_revoked(evidence: object, field: str) -> bool | None:
+    if not isinstance(evidence, dict) or evidence.get("complete") is not True:
+        return None
+    value = evidence.get(field)
+    return value if isinstance(value, bool) else None
 
 
 def _decimal(value: Decimal | None) -> str | None:

@@ -130,8 +130,8 @@ def test_admin_evaluation_is_persisted_and_incomplete_data_stays_watch(test_sett
     assert ranked_item["authority_evidence"]["mint_authority_revoked"] is True
     assert ranked_item["authority_evidence"]["freeze_authority_revoked"] is False
     assert ranked_item["score"] is None
-    assert ranked_item["signal"] == "WATCH"
-    assert ranked_item["risk_status"] == "UNKNOWN"
+    assert ranked_item["signal"] == "REJECT"
+    assert ranked_item["risk_status"] == "REJECT"
     incomplete_run_id = uuid.uuid4()
     incomplete_raw_id = uuid.uuid4()
     with _session(test_settings) as session:

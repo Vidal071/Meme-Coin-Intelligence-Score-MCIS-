@@ -23,7 +23,7 @@ The score is the sum of all six components. A positive USD price is also require
 - Scores from 50 through 84 produce `WATCH`.
 - A score of at least 85 can produce `BUY` only when security is `PASS`, market data is fresh, momentum is nonnegative, buy share is at least 60%, price action is at least 8/10, entry is confirmed, and the execution-cost check is explicitly true.
 
-The collector stores RugCheck summary evidence and capped Helius holder and parsed mint-authority evidence when enabled. These provider results remain separate from MCIS components. Authority reads require a supported parsed mint response; unknown or unsupported formats stay `NULL`. Token-2022 extension policy, holder exclusions, candle structure, and a price-impact estimate are not yet governed by project policy. Current database evaluations are therefore incomplete and cannot emit `BUY`. The ranking endpoint exposes each evidence source separately from the score.
+The collector stores RugCheck summary evidence and capped Helius holder and parsed mint-authority evidence when enabled. A complete finalized mint response feeds the existing hard gate: an active mint or freeze authority yields `REJECT`. Revoked authorities alone do not make security pass or produce an MCIS score. Unknown or unsupported formats stay `NULL`. Token-2022 extension policy, holder exclusions, candle structure, and a price-impact estimate are not yet governed by project policy. Current database evaluations remain incomplete and cannot emit `BUY`. The ranking endpoint exposes each evidence source separately from the score.
 
 ## API
 
