@@ -4,6 +4,8 @@ Dokumen ini adalah arti field yang disimpan dan aturan yang dipakai normalizer, 
 
 Angka pasar disimpan sebagai `NUMERIC` tanpa batas dan tanpa default. Field yang tidak dikirim sumber tetap `NULL`. `NULL` berarti tidak diketahui. `0` berarti sumber mengirim nol. Keduanya tidak pernah ditukar.
 
+Revisi Alembic saat ini adalah `0010_mcis_paper_trading`. Tabel `mcis_evaluations` menyimpan hasil versi model per snapshot; `paper_trades` dan `paper_trade_events` hanya mencatat simulasi. Detail skor dan aturan sinyal ada di [mcis-scoring.md](mcis-scoring.md), sedangkan format hasil paper ada di [paper-trading.md](paper-trading.md).
+
 ## Identitas
 
 `tokens` unik pada `(chain, address)`. `pairs` unik pada `(chain, pair_address)`. Alamat disimpan persis seperti sumber, termasuk huruf besar dan kecil. `chain` disimpan huruf kecil, jadi `Solana` menjadi `solana`.

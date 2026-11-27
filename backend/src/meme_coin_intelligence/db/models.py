@@ -96,9 +96,30 @@ class CollectionRun(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(Text, nullable=False)
     candidates: Mapped[int] = mapped_column(Integer, nullable=False)
-    succeeded: Mapped[int] = mapped_column(Integer, nullable=False)
-    skipped: Mapped[int] = mapped_column(Integer, nullable=False)
-    failed: Mapped[int] = mapped_column(Integer, nullable=False)
+    succeeded: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        comment=(
+            "Addresses whose pair response contained at least one pair. A pair already stored "
+            "for the same collection still counts as succeeded."
+        ),
+    )
+    skipped: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        comment=(
+            "Profiles that were not requested, plus requested addresses whose response "
+            "contained no pair (no_pairs_returned)."
+        ),
+    )
+    failed: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        comment=(
+            "Technical failures only: timeout, parse error, HTTP error, persist error, "
+            "or addresses left unprocessed by shutdown."
+        ),
+    )
     error_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     collector_interval_seconds: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
     config_version: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -284,3 +305,93 @@ class TokenOutcome(Base):
     liquidity_drop_pct: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
     price_drop_pct: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
     label: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class MCISEvaluation(Base):
+    """Append-only evaluation output for a specific market snapshot."""
+
+    __tablename__ = "mcis_evaluations"
+    __table_args__ = (
+        CheckConstraint(
+            "decision IN ('BUY', 'WATCH', 'REJECT')", name="ck_mcis_evaluations_decision"
+        ),
+        CheckConstraint(
+            "risk_status IN ('PASS', 'UNKNOWN', 'REJECT')", name="ck_mcis_evaluations_risk"
+        ),
+        CheckConstraint(
+            "score IS NULL OR score BETWEEN 0 AND 100", name="ck_mcis_evaluations_score"
+        ),
+        Index("ix_mcis_evaluations_token_evaluated", "token_id", "evaluated_at"),
+        Index("ix_mcis_evaluations_snapshot_version", "snapshot_id", "score_version"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    token_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("tokens.id", ondelete="RESTRICT"), nullable=False
+    )
+    snapshot_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("token_snapshots.id", ondelete="RESTRICT"), nullable=False
+    )
+    evaluated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    decision: Mapped[str] = mapped_column(Text, nullable=False)
+    risk_status: Mapped[str] = mapped_column(Text, nullable=False)
+    score_version: Mapped[str] = mapped_column(Text, nullable=False)
+    data_quality: Mapped[str] = mapped_column(Text, nullable=False)
+    components: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    reasons: Mapped[list] = mapped_column(JSONB, nullable=False)
+    warnings: Mapped[list] = mapped_column(JSONB, nullable=False)
+
+
+class PaperTrade(Base):
+    """Paper-only position, linked to its qualifying MCIS evaluation."""
+
+    __tablename__ = "paper_trades"
+    __table_args__ = (
+        CheckConstraint("status IN ('OPEN', 'CLOSED')", name="ck_paper_trades_status"),
+        CheckConstraint("size_sol > 0 AND size_sol <= 0.05", name="ck_paper_trades_size"),
+        CheckConstraint("entry_price_usd > 0", name="ck_paper_trades_entry_price"),
+        Index("ix_paper_trades_status_opened", "status", "opened_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    token_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("tokens.id", ondelete="RESTRICT"), nullable=False
+    )
+    evaluation_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("mcis_evaluations.id", ondelete="RESTRICT"), nullable=False
+    )
+    entry_snapshot_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("token_snapshots.id", ondelete="RESTRICT"), nullable=False
+    )
+    exit_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("token_snapshots.id", ondelete="RESTRICT"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    size_sol: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    sol_usd_price: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    fee_bps_per_side: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    entry_price_usd: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    exit_price_usd: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    fees_usd: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
+    net_pnl_usd: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
+
+
+class PaperTradeEvent(Base):
+    """Append-only audit events for paper position state transitions."""
+
+    __tablename__ = "paper_trade_events"
+    __table_args__ = (
+        CheckConstraint("event_type IN ('OPENED', 'CLOSED')", name="ck_paper_trade_events_type"),
+        Index("ix_paper_trade_events_trade_recorded", "trade_id", "recorded_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    trade_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("paper_trades.id", ondelete="RESTRICT"), nullable=False
+    )
+    event_type: Mapped[str] = mapped_column(Text, nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    details: Mapped[dict] = mapped_column(JSONB, nullable=False)

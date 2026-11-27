@@ -9,7 +9,9 @@ from starlette.responses import Response
 
 from meme_coin_intelligence.api.feeds import router as feeds_router
 from meme_coin_intelligence.api.health import router as health_router
+from meme_coin_intelligence.api.mcis import router as mcis_router
 from meme_coin_intelligence.api.operations import router as operations_router
+from meme_coin_intelligence.api.paper_trading import router as paper_trading_router
 from meme_coin_intelligence.core.config import Settings, get_settings
 from meme_coin_intelligence.core.logging import (
     configure_logging,
@@ -36,6 +38,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health_router)
     app.include_router(feeds_router)
     app.include_router(operations_router)
+    app.include_router(mcis_router)
+    app.include_router(paper_trading_router)
     return app
 
 

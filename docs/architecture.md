@@ -1,6 +1,6 @@
 # Architecture
 
-Status: proposal for review. Date of environment audit: 2026-11-01.
+Status: historical design proposal and environment audit (2026-11-01). The current implementation and remaining gaps are tracked in [roadmap.md](roadmap.md).
 
 Phase 1 builds a collector and a historical market store. Later phases can add sentiment, risk, signals, backtests, and paper trading only after their own design review. Those capabilities are absent from this proposal's implementation scope.
 

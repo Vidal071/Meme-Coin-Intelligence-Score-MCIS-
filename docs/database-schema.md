@@ -1,6 +1,6 @@
-# Database schema proposal
+# Historical database schema proposal
 
-The migrated contract is Alembic revision `0002_research_schema`. This document is the earlier proposal.
+This document preserves the original schema proposal and uses some legacy names. It is not the live database contract. The implemented schema is managed by Alembic revisions through `0010_mcis_paper_trading`; see [data-dictionary.md](data-dictionary.md) and the migration files for current names and constraints.
 
 PostgreSQL 16. Schema `public`. This document is the contract for the first Alembic revision. It is not a migration yet.
 
@@ -208,3 +208,13 @@ Research queries that need tradable prints filter `price_valid` and `liquidity_v
 ## Deferred physical design
 
 Monthly partitioning of `market_snapshots` waits until row volume shows it is needed. Phase 1 uses a single heap and the indexes above. A retention job is out of scope; nothing in Phase 1 deletes snapshots.
+
+## Current additive MCIS tables
+
+Revision `0010_mcis_paper_trading` adds:
+
+- `mcis_evaluations`: append-only decision and score output tied to a token snapshot and score version. Missing evidence is retained in component, reason, and warning JSON.
+- `paper_trades`: paper-only open/closed position values. Position size is constrained to at most 0.05 SOL.
+- `paper_trade_events`: `OPENED` and `CLOSED` audit events with the simulated fill assumptions and result.
+
+The live schema uses `token_snapshots` and `snapshot_metrics` for market history. No live-order, wallet-key, or signing tables exist.

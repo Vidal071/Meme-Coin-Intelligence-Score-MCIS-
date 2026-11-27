@@ -1,0 +1,232 @@
+"""Read-only current MCIS ranking and signal output."""
+
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Header, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from meme_coin_intelligence.analytics.backtest import (
+    BacktestConfig,
+    BacktestObservation,
+    run_backtest,
+)
+from meme_coin_intelligence.analytics.service import current_rankings
+from meme_coin_intelligence.api.operations import admin_authorized
+from meme_coin_intelligence.db.models import (
+    MCISEvaluation,
+    Pair,
+    Token,
+    TokenPrimaryPair,
+    TokenSnapshot,
+)
+
+router = APIRouter(prefix="/api/v1/mcis", tags=["mcis"])
+
+
+class BacktestRequest(BaseModel):
+    sol_usd_price: Decimal = Field(gt=0)
+    horizon_minutes: int = Field(default=15, ge=1, le=1440)
+    fee_bps_per_side: Decimal = Field(ge=0, le=10000)
+    slippage_bps_per_side: Decimal = Field(ge=0, lt=10000)
+
+
+@router.get("/rankings")
+def mcis_rankings(
+    request: Request,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> dict:
+    """Return latest Solana scores plus BUY/WATCH/REJECT decisions."""
+    with Session(request.app.state.engine) as session:
+        items = current_rankings(
+            session,
+            max_age_seconds=request.app.state.settings.snapshot_max_age_seconds,
+            limit=limit,
+        )
+    return {
+        "score_version": "mcis-hybrid-v1",
+        "count": len(items),
+        "items": items,
+        "note": (
+            "Scores require complete holder, security, and market features; "
+            "missing evidence stays UNKNOWN."
+        ),
+    }
+
+
+@router.post("/evaluate")
+def evaluate_current_mcis(
+    request: Request,
+    x_admin_key: Annotated[str | None, Header()] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> dict:
+    """Persist one auditable MCIS evaluation for each currently ranked token."""
+    if not admin_authorized(request.app.state.settings.admin_api_key, x_admin_key):
+        raise HTTPException(status_code=401, detail="unauthorized")
+    now = datetime.now(UTC)
+    with Session(request.app.state.engine) as session:
+        items = current_rankings(
+            session,
+            now=now,
+            max_age_seconds=request.app.state.settings.snapshot_max_age_seconds,
+            limit=limit,
+        )
+        for item in items:
+            row = MCISEvaluation(
+                token_id=UUID(item["token_id"]),
+                snapshot_id=UUID(item["snapshot_id"]),
+                evaluated_at=now,
+                score=item["score"],
+                decision=item["signal"],
+                risk_status=item["risk_status"],
+                score_version=item["score_version"],
+                data_quality=item["data_quality"],
+                components=item["components"],
+                reasons=item["reasons"],
+                warnings=item["warnings"],
+            )
+            session.add(row)
+            session.flush()
+            item["evaluation_id"] = str(row.id)
+        session.commit()
+    return {"evaluated_at": now.isoformat(), "count": len(items), "items": items}
+
+
+@router.post("/backtest")
+def run_mcis_backtest(
+    payload: BacktestRequest,
+    request: Request,
+    x_admin_key: Annotated[str | None, Header()] = None,
+) -> dict:
+    """Backtest persisted point-in-time evaluations with explicit cost inputs."""
+    if not admin_authorized(request.app.state.settings.admin_api_key, x_admin_key):
+        raise HTTPException(status_code=401, detail="unauthorized")
+    latest = select(
+        MCISEvaluation.token_id.label("token_id"),
+        MCISEvaluation.snapshot_id.label("snapshot_id"),
+        MCISEvaluation.score_version.label("score_version"),
+        MCISEvaluation.decision.label("decision"),
+        MCISEvaluation.evaluated_at.label("evaluated_at"),
+        func.row_number()
+        .over(
+            partition_by=(MCISEvaluation.snapshot_id, MCISEvaluation.score_version),
+            order_by=MCISEvaluation.evaluated_at.desc(),
+        )
+        .label("rn"),
+    ).subquery()
+    with Session(request.app.state.engine) as session:
+        evaluations = session.execute(
+            select(
+                Token.address,
+                Pair.pair_address,
+                latest.c.evaluated_at,
+                latest.c.decision,
+            )
+            .select_from(latest)
+            .join(Token, Token.id == latest.c.token_id)
+            .join(TokenSnapshot, TokenSnapshot.id == latest.c.snapshot_id)
+            .join(Pair, Pair.id == TokenSnapshot.pair_id)
+            .where(
+                latest.c.rn == 1,
+                latest.c.score_version == "mcis-hybrid-v1",
+                Token.chain == "solana",
+            )
+            .order_by(Token.address, Pair.pair_address, latest.c.evaluated_at)
+        ).all()
+        market_rows = session.execute(
+            select(
+                Token.address,
+                Pair.pair_address,
+                TokenSnapshot.captured_at,
+                TokenSnapshot.price,
+            )
+            .join(Token, Token.id == TokenSnapshot.token_id)
+            .join(Pair, Pair.id == TokenSnapshot.pair_id)
+            .join(
+                TokenPrimaryPair,
+                (TokenPrimaryPair.token_id == TokenSnapshot.token_id)
+                & (TokenPrimaryPair.collection_id == TokenSnapshot.collection_id)
+                & (TokenPrimaryPair.pair_id == TokenSnapshot.pair_id),
+            )
+            .where(Token.chain == "solana", TokenPrimaryPair.status == "selected")
+            .order_by(Token.address, Pair.pair_address, TokenSnapshot.captured_at)
+        ).all()
+    grouped_market: dict[tuple[str, str], list[tuple]] = {}
+    for address, pair_address, captured_at, price in market_rows:
+        grouped_market.setdefault((address, pair_address), []).append((captured_at, price))
+    grouped_evaluations: dict[tuple[str, str], list[tuple]] = {}
+    for address, pair_address, evaluated_at, decision in evaluations:
+        grouped_evaluations.setdefault((address, pair_address), []).append((evaluated_at, decision))
+    observations: list[BacktestObservation] = []
+    for (address, pair_address), snapshots in grouped_market.items():
+        evals = grouped_evaluations.get((address, pair_address), [])
+        latest_eval = None
+        index = 0
+        for captured_at, price in snapshots:
+            while index < len(evals) and evals[index][0] < captured_at:
+                latest_eval = evals[index]
+                index += 1
+            signal = "WATCH"
+            if latest_eval is not None:
+                evaluated_at, decision = latest_eval
+                if captured_at - evaluated_at <= timedelta(
+                    seconds=request.app.state.settings.snapshot_max_age_seconds
+                ):
+                    signal = decision
+            observations.append(
+                BacktestObservation(address, captured_at, price, signal, pair_address)
+            )
+    for (address, pair_address), evals in grouped_evaluations.items():
+        snapshots = grouped_market.get((address, pair_address), [])
+        for evaluated_at, decision in evals:
+            if decision == "BUY" and not any(
+                captured_at > evaluated_at for captured_at, _ in snapshots
+            ):
+                observations.append(
+                    BacktestObservation(address, evaluated_at, None, decision, pair_address)
+                )
+    result = run_backtest(
+        observations,
+        BacktestConfig(
+            sol_usd_price=payload.sol_usd_price,
+            horizon=timedelta(minutes=payload.horizon_minutes),
+            fee_bps_per_side=payload.fee_bps_per_side,
+            slippage_bps_per_side=payload.slippage_bps_per_side,
+        ),
+    )
+    return {
+        "trade_count": len(result.trades),
+        "skipped": result.skipped,
+        "initial_capital_usd": str(result.initial_capital_usd),
+        "net_pnl_usd": str(result.net_pnl_usd),
+        "return_pct": str(result.return_pct),
+        "win_rate_pct": str(result.win_rate_pct),
+        "assumptions": {
+            "initial_capital_sol": "0.05",
+            "maximum_position_sol": "0.05",
+            "sol_usd_price": str(payload.sol_usd_price),
+            "horizon_minutes": payload.horizon_minutes,
+            "fee_bps_per_side": str(payload.fee_bps_per_side),
+            "slippage_bps_per_side": str(payload.slippage_bps_per_side),
+            "model_version": "mcis-hybrid-v1",
+        },
+        "trades": [
+            {
+                "token_address": trade.token_address,
+                "pair_address": trade.pair_address,
+                "entry_at": trade.entry_at.isoformat(),
+                "exit_at": trade.exit_at.isoformat(),
+                "entry_price_usd": str(trade.entry_price_usd),
+                "exit_price_usd": str(trade.exit_price_usd),
+                "fees_usd": str(trade.fees_usd),
+                "slippage_usd": str(trade.slippage_usd),
+                "net_pnl_usd": str(trade.net_pnl_usd),
+                "net_return_pct": str(trade.net_return_pct),
+            }
+            for trade in result.trades
+        ],
+    }

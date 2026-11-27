@@ -2,7 +2,7 @@
 
 Research platform for Solana meme-coin market data. The allowed scope is analytics, alerts, research, and paper trading. Wallet signing, private keys, on-chain transactions, and auto-buy or auto-sell are out of scope.
 
-The collector design in `docs/` is still a proposal. Revision `0002_research_schema` creates the research tables: tokens, pairs, collection runs, raw payloads, append-only token snapshots, windowed metrics, quality flags, and token outcomes.
+The Solana DEX Screener collector, primary-pair selection, data-quality checks, and append-only market history are implemented. Database revisions run through `0010_mcis_paper_trading`, which adds versioned MCIS evaluations and paper-trade records.
 
 ## Layout
 
@@ -38,6 +38,12 @@ pytest
 
 `GET /health` runs `SELECT 1`. A failed connection returns HTTP 503 with a fixed body and does not include the driver error.
 
+To run the API locally from `backend/` with the virtual environment active:
+
+```text
+uvicorn meme_coin_intelligence.api.app:app --host 127.0.0.1 --port 8000
+```
+
 The collector worker is a separate process from the API:
 
 ```text
@@ -46,13 +52,17 @@ python -m meme_coin_intelligence.worker
 
 `docker compose --env-file .env -f infra/docker-compose.yml up -d` also starts that worker. Its first collection waits one `COLLECTOR_INTERVAL_SECONDS` interval. The default interval is 300 seconds. `GET /api/v1/operations/collector` requires the `X-Admin-Key` header to match `ADMIN_API_KEY`.
 
+## MCIS scoring and paper research
+
+`GET /api/v1/mcis/rankings` returns the latest Solana score, rank, and research signal. `POST /api/v1/mcis/evaluate` stores versioned evaluations and requires `X-Admin-Key`. Paper-trading endpoints also require that key and only accept a persisted complete `BUY`; they never submit live orders. Backtests require explicit fee, slippage, horizon, and SOL/USD assumptions. See [docs/mcis-scoring.md](docs/mcis-scoring.md), [docs/paper-trading.md](docs/paper-trading.md), and [docs/axiom-manual-handoff.md](docs/axiom-manual-handoff.md).
+
 ## Design notes
 
 | Document | Contents |
 | --- | --- |
-| [docs/architecture.md](docs/architecture.md) | Environment audit and module decisions |
-| [docs/database-schema.md](docs/database-schema.md) | Proposed tables, not yet migrated |
-| [docs/api-integration.md](docs/api-integration.md) | DEX Screener design, not yet called |
-| [docs/roadmap.md](docs/roadmap.md) | Phased delivery |
+| [docs/architecture.md](docs/architecture.md) | Historical environment audit and module decisions |
+| [docs/database-schema.md](docs/database-schema.md) | Research tables, constraints, and migration lineage |
+| [docs/api-integration.md](docs/api-integration.md) | DEX Screener source mapping and collector behavior |
+| [docs/roadmap.md](docs/roadmap.md) | Delivered capabilities and remaining data gaps |
 | [docs/testing-strategy.md](docs/testing-strategy.md) | Broader test plan |
 | [docs/dependencies.md](docs/dependencies.md) | Earlier dependency notes |

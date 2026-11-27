@@ -1,69 +1,48 @@
-# Development roadmap
+# Development roadmap and current state
 
-Phase 1 starts only after the proposal in this folder is approved. Each step has an exit check. A later phase does not begin because the previous one compiled; it begins after its data has been reviewed.
+Last implementation review: 2026-11-28.
 
-## Phase 0. This document set
+## Delivered
 
-Delivered now.
+### Foundation and Solana market collection
 
-Exit: reviewer accepts the README checklist, or sends amendments. No collector is written in this phase.
+- Git baseline and Python package layout.
+- Docker Compose PostgreSQL 16 on host port 5433; databases `meme_intel` and `meme_intel_test`.
+- Alembic revisions through `0010_mcis_paper_trading`.
+- DEX Screener profile and pair collection, retry/rate limiting, normalization, quality flags, primary-pair history, and worker scheduler.
+- Read-only health, collector operations, and MCIS ranking APIs.
 
-## Phase 1. Foundation and market collection
+### MCIS v1, research signals, and evaluation
 
-Ordered so a failure is local.
+- Deterministic weighted score (0–100), separate hard-risk gate, model versioning, ranking order, and `BUY` / `WATCH` / `REJECT` output.
+- Append-only evaluations tied to source snapshots.
+- Point-in-time backtest with one position at a time, 0.05 SOL initial capital, and explicit SOL/USD, horizon, fee, and slippage assumptions.
+- Admin-protected paper ledger with a 0.05 SOL position cap, later same-pair snapshot fills, fee accounting, PnL, and state-event history.
+- Human-operated Axiom handoff instructions. No wallet or live-order integration.
 
-1. Repository metadata: `pyproject.toml`, `.gitignore`, `.env.example`, `README` run instructions. Initialize git when asked.
-2. Package skeleton under `src/meme_coin_intelligence/` with the modules in [architecture.md](architecture.md). Empty modules stay free of business logic.
-3. Settings and JSON logging. A unit test proves a database URL password does not appear in a formatted log line.
-4. Docker Compose for Postgres 16 on host port 5433, plus the first Alembic revision matching [database-schema.md](database-schema.md).
-5. DEX Screener client: timeout, verify, rate bucket, retry. Unit tests use mocked transport only.
-6. Profile filter, pair parser, pair selector, validation rule version 1.
-7. Repositories and the collection job. Integration tests run against the project database.
-8. One manual collection pass, then a recorded note of row counts and a sample of NULL versus zero handling. That note is the reproducibility check.
-9. Read-only FastAPI health route: process up, and database `select 1`. No market-routing beyond a latest-run status if the job is already done.
+The active collector supplies market data, but not holder concentration, authority checks, RugCheck evidence, candle structure, buyer uniqueness, or round-trip price impact. Scores therefore remain null and signals remain `WATCH` unless fresh data supports a hard `REJECT`. Paper entry requires complete evidence and stays unavailable until those inputs exist.
 
-Exit:
+## Next priorities
 
-- Unit tests pass without network and without Postgres.
-- Integration tests pass against the Docker database on port 5433.
-- A rerun with the same collection id does not add snapshot rows.
-- A fixture missing `marketCap` stores NULL, and a fixture with `0` stores `0` plus `market_cap_zero`.
-- No order, wallet, signal, or sentiment module exists.
+1. Add and validate independent Solana security and holder data sources. Persist provider, observation time, raw response, and quality state; unknown results must remain unknown.
+2. Add point-in-time 1m/5m candle or trade features for price structure, entry confirmation, and exit research. Verify provider rate limits before integration.
+3. Add an explicit execution-cost/price-impact estimate for the capped 0.05 SOL simulation, then calibrate fee and slippage assumptions against observed Axiom fills.
+4. Review a sufficiently large frozen sample of backtests, including cost sensitivity and drawdown, before treating `BUY` as useful.
+5. Build a dashboard after the API contracts and research metrics stabilize.
 
-## Phase 2. Research-quality collection
+## Verification baseline
 
-Separate approval. Candidates, not commitments:
+The project test suite uses `meme_intel_test`. At the last implementation run, all 101 tests passed, Ruff checks passed, and Alembic reported no schema drift. The local FastAPI ranking endpoint returned 330 Solana tokens; no complete scores were available because holder, security, and entry evidence is not yet collected.
 
-- Shared rate limiter if more than one process will call DEX Screener.
-- A second discovery source aimed at new pools, so research is not limited to promoted profiles.
-- Freshness views and a data-quality report in Pandas.
-- Abandoned `running` logs older than a threshold, marked `failed` without deleting snapshots.
-- Partitioning review once snapshot volume is measured.
+## Operating defaults
 
-## Phase 3 and after
-
-These stay out of implementation until a design for each one is accepted.
-
-| Later capability | Data it will need first |
+| Setting | Current value |
 | --- | --- |
-| Social sentiment | A defined text source and a stored raw post, plus the Grok request and response |
-| Token risk | On-chain holders, authorities, and liquidity locks from a named source |
-| Strategy research | A frozen snapshot sample and an explicit hypothesis |
-| Signals | A strategy that survived a backtest with costs |
-| Backtesting | Point-in-time snapshots already stored by Phase 1, with no look-ahead join |
-| Paper trading | A signal contract and a fill simulator. Still no live orders |
+| Collector interval | 300 seconds by default |
+| Pair batch size | 30 addresses |
+| Profile request budget | 50/minute |
+| Pair request budget | 240/minute |
+| Fresh market window | 900 seconds |
+| Collector processes | 1; the limiter is process-local |
 
-## Operating defaults proposed for Phase 1
-
-| Knob | Default | Why |
-| --- | --- | --- |
-| Profile poll | 60 seconds | Matches the profile cache and stays under 60/minute |
-| Address batch size | 30 | API maximum |
-| Profile budget | 50/minute | Headroom under the documented 60 |
-| Pair budget | 240/minute | Headroom under the documented 300 |
-| Snapshot max age for "fresh" queries | 900 seconds | A research screen, not a delete rule |
-| Collector processes | 1 | The in-process limiter is not shared |
-
-## Explicitly deferred from the first code change
-
-Trading execution, wallet keys, Grok prompts, signal tables, backtest engines, and live API tests in the unit suite.
+The collector discovers from promoted token profiles, which is biased toward tokens that published a profile. A new-pair or chain-event discovery source remains a separate research task.
