@@ -35,4 +35,4 @@ Model version is stored with each evaluation. The backtest selects the latest ev
 
 ## Current limitations
 
-The MVP does not yet ingest independent security or holder sources, buyer-wallet uniqueness, USD buy/sell flow, or 1m/5m candles. The 15-minute freshness limit comes from `SNAPSHOT_MAX_AGE_SECONDS`. Backtest fee and slippage inputs are assumptions, not verified Axiom fills. Calibrate them before interpreting strategy performance.
+RugCheck and Helius security/holder evidence are optional and capped. The GeckoTerminal OHLCV client is not yet wired into collection, so price-structure points, entry confirmation, buyer-wallet uniqueness, and execution-cost checks remain unavailable. The 15-minute market freshness limit comes from `SNAPSHOT_MAX_AGE_SECONDS`. Backtest fee and slippage inputs are assumptions, not verified Axiom fills. Calibrate them before interpreting strategy performance.
