@@ -20,19 +20,18 @@ Last implementation review: 2026-11-28.
 - Admin-protected paper ledger with a 0.05 SOL position cap, later same-pair snapshot fills, fee accounting, PnL, and state-event history.
 - Human-operated Axiom handoff instructions. No wallet or live-order integration.
 
-The active collector supplies market data, optional capped Helius holder and parsed mint-authority evidence, optional RugCheck summary evidence, and optional GeckoTerminal minute candles. Verified active mint/freeze authorities feed the existing hard-reject gate; other provider scores and risk labels remain separate from MCIS scoring. Candles are stored append-only, but price structure is not yet derived or scored. Approved holder exclusions, Token-2022 extension policy, candle structure, buyer uniqueness, and round-trip price impact remain incomplete. Scores therefore remain null and signals remain `WATCH` unless fresh data supports a hard `REJECT`. Paper entry requires complete evidence and stays unavailable until those inputs exist.
+The active collector supplies market data, optional capped Helius holder and parsed mint-authority evidence, optional RugCheck summary evidence, and optional GeckoTerminal minute candles. Verified active mint/freeze authorities feed the existing hard-reject gate; other provider scores and risk labels remain separate from MCIS scoring. Candles are stored append-only. Ranking derives price-action points from two complete, adjacent, closed 5-minute bars built from fresh 1-minute candles, and exposes the reason and entry-confirmation state. Missing, malformed, stale, or gapped candles leave the component unknown. Holder concentration and Token-2022 extension evidence are not yet used to complete security scoring. Buyer-wallet uniqueness and round-trip price impact remain unavailable. Scores therefore remain null and signals remain `WATCH` unless fresh data supports a hard `REJECT`. Paper entry requires complete evidence and stays unavailable until those inputs exist.
 
 ## Next priorities
 
-1. Derive point-in-time 1m/5m structure and entry-confirmation features from the stored candle windows.
-2. Define Token-2022 extension and holder-exclusion policies before treating security or holder evidence as complete.
-3. Add an explicit execution-cost/price-impact estimate for the capped 0.05 SOL simulation, then calibrate fee and slippage assumptions against observed Axiom fills.
-4. Review a sufficiently large frozen sample of backtests, including cost sensitivity and drawdown, before treating `BUY` as useful.
-5. Build a dashboard after the API contracts and research metrics stabilize.
+1. Implement conservative Token-2022 extension interpretation and preserve holder concentration as evidence until trusted pool, burn, escrow, and program-wallet labels are available.
+2. Add an explicit execution-cost/price-impact estimate for the capped 0.05 SOL simulation, then calibrate fee and slippage assumptions against observed Axiom fills.
+3. Review a sufficiently large frozen sample of backtests, including cost sensitivity and drawdown, before treating `BUY` as useful.
+4. Build a dashboard after the API contracts and research metrics stabilize.
 
 ## Verification baseline
 
-The project test suite uses `meme_intel_test`. At the last complete implementation run, 131 tests passed and Ruff checks passed. Both local databases are at migration `0011`, and Alembic reported no schema drift in the application database. Provider scans remain opt-in; unknown inputs stay unknown.
+The project test suite uses `meme_intel_test`. At the latest complete implementation run, 140 tests passed and Ruff checks passed. Both local databases are at migration `0012`, and Alembic reported no schema drift after the candle schema was applied. Provider scans remain opt-in; unknown inputs stay unknown.
 
 ## Operating defaults
 
