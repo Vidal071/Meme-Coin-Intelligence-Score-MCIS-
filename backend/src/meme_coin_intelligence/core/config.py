@@ -64,6 +64,8 @@ class Settings(BaseSettings):
     # RugCheck documents HTTP 429 but no numeric public quota; this is our own guardrail.
     rugcheck_rate_limit_per_minute: int = Field(default=30, ge=1)
     rugcheck_api_key: str = ""
+    rugcheck_scan_enabled: bool = False
+    rugcheck_max_tokens_per_run: int = Field(default=10, ge=0, le=30)
     # Our freshness window for a stored snapshot. This is not a DEX Screener limit.
     snapshot_max_age_seconds: int = Field(default=900, gt=0)
     pair_type_by_dex_id: dict[str, str] = Field(

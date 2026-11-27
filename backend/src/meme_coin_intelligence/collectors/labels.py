@@ -2,3 +2,5 @@
 
 DEXSCREENER_OBSERVATION_LABEL = "token teramati dari feed DEX Screener"
 DEXSCREENER_SOURCE = "dexscreener"
+
+RUGCHECK_SOURCE = "rugcheck"

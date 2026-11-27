@@ -54,6 +54,14 @@ class CollectionStore(Protocol):
     ) -> StoredResponse:
         """Store the raw response once per collection, endpoint, and params."""
 
+    def save_security_evidence(
+        self, collection_id: uuid.UUID, token_address: str, raw_payload_id: uuid.UUID,
+        captured_at: datetime, *, provider: str,
+        normalized_evidence: dict[str, Any] | None = None,
+        normalization_version: int = 1,
+    ) -> bool:
+        """Insert an immutable provider evidence link for a Solana token."""
+
     def save_pair(
         self,
         collection_id: uuid.UUID,

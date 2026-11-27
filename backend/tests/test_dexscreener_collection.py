@@ -395,7 +395,111 @@ def test_original_json_numbers_are_stored_without_float_rounding(test_settings: 
         engine.dispose()
 
 
-async def _collect(store, *, batch_size: int, collection_id: uuid.UUID | None = None):
+async def test_security_report_is_saved_and_linked_to_observed_token() -> None:
+    token = address_for(701)
+    quote = address_for(702)
+    pair = address_for(703)
+    store = MemoryStore()
+    security = _FakeSecuritySource(
+        FetchResult(
+            endpoint=f"/v1/tokens/{token}/report",
+            request_params={"mint": token},
+            http_status=200,
+            raw_body=b'{"score":12}',
+            parsed={"score": 12},
+            parse_error=None,
+            transport_error=None,
+        )
+    )
+    async with respx.mock:
+        respx.get(_PROFILE).mock(return_value=httpx.Response(
+            200, json=[{"chainId": "solana", "tokenAddress": token}]
+        ))
+        respx.get(url__startswith=f"{_BASE}/tokens/v1/").mock(return_value=httpx.Response(
+            200, json=[_pair_payload(pair, token, quote, 10000)]
+        ))
+        summary = await _collect(
+            store, batch_size=30, security_source=security, security_limit=1
+        )
+    assert summary.security_candidates == 1
+    assert summary.security_succeeded == 1
+    assert summary.security_failed == 0
+    assert security.requested == [token]
+    assert store.security_evidence == [(token, "rugcheck", None)]
+    assert any(item["source"] == "rugcheck" for item in store.payloads)
+
+
+async def test_security_provider_exception_does_not_abort_market_collection() -> None:
+    token = address_for(721)
+    quote = address_for(722)
+    pair = address_for(723)
+    store = MemoryStore()
+    security = _FakeSecuritySource(error=TimeoutError())
+    async with respx.mock:
+        respx.get(_PROFILE).mock(return_value=httpx.Response(
+            200, json=[{"chainId": "solana", "tokenAddress": token}]
+        ))
+        respx.get(url__startswith=f"{_BASE}/tokens/v1/").mock(return_value=httpx.Response(
+            200, json=[_pair_payload(pair, token, quote, 10000)]
+        ))
+        summary = await _collect(
+            store, batch_size=30, security_source=security, security_limit=1
+        )
+    assert summary.succeeded == 1
+    assert summary.security_failed == 1
+    assert summary.status == "partial_success"
+    assert store.security_evidence == []
+
+
+async def test_invalid_security_payload_is_recorded_but_not_promoted_to_evidence() -> None:
+    token = address_for(711)
+    quote = address_for(712)
+    pair = address_for(713)
+    store = MemoryStore()
+    security = _FakeSecuritySource(
+        FetchResult(
+            endpoint=f"/v1/tokens/{token}/report",
+            request_params={"mint": token},
+            http_status=200,
+            raw_body=b'[]',
+            parsed=[],
+            parse_error=None,
+            transport_error=None,
+        )
+    )
+    async with respx.mock:
+        respx.get(_PROFILE).mock(return_value=httpx.Response(
+            200, json=[{"chainId": "solana", "tokenAddress": token}]
+        ))
+        respx.get(url__startswith=f"{_BASE}/tokens/v1/").mock(return_value=httpx.Response(
+            200, json=[_pair_payload(pair, token, quote, 10000)]
+        ))
+        summary = await _collect(
+            store, batch_size=30, security_source=security, security_limit=1
+        )
+    assert summary.security_failed == 1
+    assert store.security_evidence == []
+
+
+class _FakeSecuritySource:
+    def __init__(self, result: FetchResult | None = None, error: Exception | None = None) -> None:
+        self.result = result
+        self.error = error
+        self.requested: list[str] = []
+
+    async def fetch_report(self, mint: str) -> FetchResult:
+        self.requested.append(mint)
+        if self.error is not None:
+            raise self.error
+        if self.result is None:
+            raise AssertionError("fake security response not configured")
+        return self.result
+
+
+async def _collect(
+    store, *, batch_size: int, collection_id: uuid.UUID | None = None,
+    security_source=None, security_limit: int = 0,
+):
     config = DexScreenerConfig(
         base_url=_BASE,
         token_profiles_path="/token-profiles/latest/v1",
@@ -417,6 +521,8 @@ async def _collect(store, *, batch_size: int, collection_id: uuid.UUID | None = 
             batch_size=batch_size,
             collection_id=collection_id,
             clock=lambda: _WHEN,
+            security_source=security_source,
+            security_limit=security_limit,
         )
 
 
@@ -432,11 +538,14 @@ class MemoryStore:
         self._raw: dict[tuple[str, str], uuid.UUID] = {}
         self._snapshots: set[tuple[str, uuid.UUID]] = set()
         self.primary: list[dict[str, object]] = []
+        self.security_evidence: list[tuple[str, str, dict | None]] = []
 
     def begin_run(self, collection_id: uuid.UUID, started_at: datetime) -> None:
         return None
 
-    def save_response(self, collection_id, fetched, fetched_at) -> StoredResponse:
+    def save_response(
+        self, collection_id, fetched, fetched_at, *, source="dexscreener"
+    ) -> StoredResponse:
         self.events.append("save_response")
         key = (fetched.endpoint, str(fetched.request_params))
         self.payloads.append(
@@ -444,6 +553,7 @@ class MemoryStore:
                 "endpoint": fetched.endpoint,
                 "parse_error": fetched.parse_error,
                 "status": fetched.http_status,
+                "source": source,
             }
         )
         if key in self._raw:
@@ -451,6 +561,13 @@ class MemoryStore:
         raw_id = uuid.uuid4()
         self._raw[key] = raw_id
         return StoredResponse(raw_id, True)
+
+    def save_security_evidence(
+        self, collection_id, token_address, raw_payload_id, captured_at, *,
+        provider, normalized_evidence=None, normalization_version=1,
+    ) -> bool:
+        self.security_evidence.append((token_address, provider, normalized_evidence))
+        return True
 
     def record_primary_decision(
         self, collection_id, observations, decision, field: str = "primary_pair"

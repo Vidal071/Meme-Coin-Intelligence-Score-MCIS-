@@ -8,9 +8,13 @@ from datetime import UTC, datetime
 from typing import Any
 
 from meme_coin_intelligence.collectors.batching import chunk_addresses
-from meme_coin_intelligence.collectors.labels import DEXSCREENER_OBSERVATION_LABEL
+from meme_coin_intelligence.collectors.labels import (
+    DEXSCREENER_OBSERVATION_LABEL,
+    RUGCHECK_SOURCE,
+)
 from meme_coin_intelligence.collectors.normalize import PairObservation, normalize_pairs
 from meme_coin_intelligence.collectors.profiles import classify_profiles
+from meme_coin_intelligence.collectors.rugcheck import RugCheckClient
 from meme_coin_intelligence.collectors.source import FetchResult, MarketDataSource
 from meme_coin_intelligence.core.logging import (
     get_logger,
@@ -33,6 +37,9 @@ class CollectionSummary:
     skipped: int
     failed: int
     label: str
+    security_candidates: int = 0
+    security_succeeded: int = 0
+    security_failed: int = 0
 
 
 async def collect_observed_profiles(
@@ -43,6 +50,8 @@ async def collect_observed_profiles(
     collection_id: uuid.UUID | None = None,
     clock: Callable[[], datetime] | None = None,
     should_stop: Callable[[], bool] | None = None,
+    security_source: RugCheckClient | None = None,
+    security_limit: int = 0,
 ) -> CollectionSummary:
     """Record tokens observed on the DEX Screener profile feed, then their pairs."""
     now = clock or (lambda: datetime.now(UTC))
@@ -158,6 +167,47 @@ async def collect_observed_profiles(
         ]
         notes.extend(skip_notes)
         notes.extend(failed_notes)
+        security_candidates = min(len(kept), max(0, security_limit)) if security_source else 0
+        security_succeeded = 0
+        security_failed = 0
+        if security_source is not None:
+            for address in kept[:security_candidates]:
+                if _requested(should_stop):
+                    notes.append({"reason": "shutdown"})
+                    break
+                try:
+                    fetched = await security_source.fetch_report(address)
+                except Exception as exc:
+                    security_failed += 1
+                    notes.append(
+                        {
+                            "reason": "security_fetch_error",
+                            "token_address": address,
+                            "error_type": type(exc).__name__,
+                        }
+                    )
+                    continue
+                stored_security = store.save_response(
+                    run_id, fetched, now(), source=RUGCHECK_SOURCE
+                )
+                if (
+                    fetched.http_status is not None
+                    and 200 <= fetched.http_status < 300
+                    and fetched.transport_error is None
+                    and fetched.parse_error is None
+                    and isinstance(fetched.parsed, dict)
+                ):
+                    store.save_security_evidence(
+                        run_id,
+                        address,
+                        stored_security.raw_payload_id,
+                        now(),
+                        provider=RUGCHECK_SOURCE,
+                    )
+                    security_succeeded += 1
+                else:
+                    security_failed += 1
+                    notes.append({"reason": "security_fetch_failed", "token_address": address})
         if shutdown or _requested(should_stop):
             notes.append({"reason": "shutdown"})
         return _close(
@@ -169,6 +219,9 @@ async def collect_observed_profiles(
             skipped=skipped,
             failed=failed,
             notes=notes,
+            security_candidates=security_candidates,
+            security_succeeded=security_succeeded,
+            security_failed=security_failed,
         )
     finally:
         reset_collection_id(token)
@@ -184,8 +237,11 @@ def _close(
     skipped: int,
     failed: int,
     notes: list[dict[str, Any]],
+    security_candidates: int = 0,
+    security_succeeded: int = 0,
+    security_failed: int = 0,
 ) -> CollectionSummary:
-    status = _status(succeeded, failed, notes)
+    status = _status(succeeded, failed + security_failed, notes)
     summary = None if not notes else json.dumps(
         {"notes": notes, "label": DEXSCREENER_OBSERVATION_LABEL}
     )
@@ -211,6 +267,9 @@ def _close(
         skipped=skipped,
         failed=failed,
         label=DEXSCREENER_OBSERVATION_LABEL,
+        security_candidates=security_candidates,
+        security_succeeded=security_succeeded,
+        security_failed=security_failed,
     )
 
 

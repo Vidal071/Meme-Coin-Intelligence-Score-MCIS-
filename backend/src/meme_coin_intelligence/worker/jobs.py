@@ -18,6 +18,7 @@ from meme_coin_intelligence.collectors.labels import (
     DEXSCREENER_SOURCE,
 )
 from meme_coin_intelligence.collectors.pipeline import collect_observed_profiles
+from meme_coin_intelligence.collectors.rugcheck import RugCheckClient, RugCheckConfig
 from meme_coin_intelligence.collectors.source import MarketDataSource
 from meme_coin_intelligence.core.config import Settings, get_settings
 from meme_coin_intelligence.core.logging import get_logger, reset_collection_id, set_collection_id
@@ -207,6 +208,11 @@ async def _collect(
 ):
     owns_client = source is None
     client = source or DexScreenerClient(DexScreenerConfig.from_settings(settings))
+    security_client = (
+        RugCheckClient(RugCheckConfig.from_settings(settings))
+        if settings.rugcheck_scan_enabled and settings.rugcheck_max_tokens_per_run > 0
+        else None
+    )
     try:
         return await collect_observed_profiles(
             client,
@@ -217,10 +223,14 @@ async def _collect(
             ),
             clock=clock,
             should_stop=stop.is_set,
+            security_source=security_client,
+            security_limit=settings.rugcheck_max_tokens_per_run,
         )
     finally:
         if owns_client:
             await client.aclose()
+        if security_client is not None:
+            await security_client.aclose()
 
 
 def engine_from_settings(settings: Settings) -> Engine:
