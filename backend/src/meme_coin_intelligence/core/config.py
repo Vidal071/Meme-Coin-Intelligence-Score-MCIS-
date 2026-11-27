@@ -13,8 +13,8 @@ from meme_coin_intelligence.quality.market_context import (
 )
 
 _POSTGRES_DRIVER = "postgresql+psycopg://"
-# Bump when the sampling configuration changes meaning for stored runs.
-COLLECTOR_CONFIG_VERSION = "2"
+# Bump when sampling or evidence normalization meaning changes for stored runs.
+COLLECTOR_CONFIG_VERSION = "3"
 
 
 def _discover_env_file() -> Path | None:
@@ -61,6 +61,7 @@ class Settings(BaseSettings):
     dexscreener_token_batch_size: int = Field(default=30, ge=1, le=30)
     rugcheck_base_url: str = "https://api.rugcheck.xyz"
     rugcheck_report_path: str = "/v1/tokens/{mint}/report"
+    rugcheck_summary_path: str = "/v1/tokens/{mint}/report/summary"
     # RugCheck documents HTTP 429 but no numeric public quota; this is our own guardrail.
     rugcheck_rate_limit_per_minute: int = Field(default=30, ge=1)
     rugcheck_api_key: str = ""

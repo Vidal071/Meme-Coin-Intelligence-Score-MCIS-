@@ -75,6 +75,25 @@ def test_admin_evaluation_is_persisted_and_incomplete_data_stays_watch(test_sett
                 },
             )
         )
+        session.add(
+            TokenSecuritySnapshot(
+                id=uuid.uuid4(),
+                token_id=token_id,
+                collection_id=collection_id,
+                raw_payload_id=raw_id,
+                provider="rugcheck",
+                captured_at=now,
+                normalization_version=1,
+                normalized_evidence={
+                    "rugcheck_summary": {
+                        "provider_score_raw": 12,
+                        "provider_score_normalised": 7,
+                        "lp_locked_pct": None,
+                        "risks": [],
+                    }
+                },
+            )
+        )
         session.commit()
     ranking = client.get("/api/v1/mcis/rankings?limit=500")
     assert ranking.status_code == 200
@@ -82,6 +101,8 @@ def test_admin_evaluation_is_persisted_and_incomplete_data_stays_watch(test_sett
     assert ranked_item["components"]["holders"] is None
     assert ranked_item["holder_evidence"]["complete"] is True
     assert ranked_item["holder_evidence"]["top10_holder_pct"] == "42"
+    assert ranked_item["rugcheck_evidence"]["provider_score_raw"] == 12
+    assert ranked_item["rugcheck_evidence"]["provider_score_normalised"] == 7
     assert ranked_item["score"] is None
     assert ranked_item["signal"] == "WATCH"
     assert ranked_item["risk_status"] == "UNKNOWN"

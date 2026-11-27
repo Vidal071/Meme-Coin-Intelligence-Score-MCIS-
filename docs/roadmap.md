@@ -20,7 +20,7 @@ Last implementation review: 2026-11-28.
 - Admin-protected paper ledger with a 0.05 SOL position cap, later same-pair snapshot fills, fee accounting, PnL, and state-event history.
 - Human-operated Axiom handoff instructions. No wallet or live-order integration.
 
-The active collector supplies market data, but not holder concentration, authority checks, RugCheck evidence, candle structure, buyer uniqueness, or round-trip price impact. Scores therefore remain null and signals remain `WATCH` unless fresh data supports a hard `REJECT`. Paper entry requires complete evidence and stays unavailable until those inputs exist.
+The active collector supplies market data, optional capped Helius holder evidence, and optional RugCheck summary evidence. Provider scores and risk labels are displayed separately and do not yet change MCIS scoring or risk gates. Verified authority checks, approved holder exclusions, candle structure, buyer uniqueness, and round-trip price impact remain incomplete. Scores therefore remain null and signals remain `WATCH` unless fresh data supports a hard `REJECT`. Paper entry requires complete evidence and stays unavailable until those inputs exist.
 
 ## Next priorities
 

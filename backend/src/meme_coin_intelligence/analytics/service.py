@@ -28,8 +28,7 @@ def current_rankings(
 ) -> list[dict]:
     """Return latest primary-pair evaluation per Solana token.
 
-    Holder and independent security evidence are not currently collected by the
-    project. They are deliberately UNKNOWN, so this endpoint cannot emit BUY.
+    External evidence is exposed separately and is not yet used in MCIS scoring.
     """
     moment = now or datetime.now(UTC)
     primary_ranked = (
@@ -91,6 +90,12 @@ def current_rankings(
         .limit(max(limit * 3, limit))
     ).all()
     holder_evidence = _latest_holder_evidence(
+        session,
+        [row[3] for row in rows],
+        moment=moment,
+        max_age_seconds=max_age_seconds,
+    )
+    rugcheck_evidence = _latest_rugcheck_evidence(
         session,
         [row[3] for row in rows],
         moment=moment,
@@ -180,6 +185,10 @@ def current_rankings(
         address: holder_evidence.get(token_id)
         for address, _, _, _, token_id, _, _, _ in results
     }
+    by_address_rugcheck = {
+        address: rugcheck_evidence.get(token_id)
+        for address, _, _, _, token_id, _, _, _ in results
+    }
     return [
         {
             "rank": index,
@@ -196,6 +205,7 @@ def current_rankings(
             "score_version": by_address_result[item.token_address].score_version,
             "components": by_address_result[item.token_address].components,
             "holder_evidence": by_address_holder[item.token_address],
+            "rugcheck_evidence": by_address_rugcheck[item.token_address],
             "data_quality": by_address_result[item.token_address].data_quality,
             "reasons": list(by_address_result[item.token_address].reasons),
             "warnings": list(by_address_result[item.token_address].warnings),
@@ -268,6 +278,37 @@ def _latest_holder_evidence(
             ),
         }
     return result
+
+
+def _latest_rugcheck_evidence(
+    session: Session,
+    token_ids: list,
+    *,
+    moment: datetime,
+    max_age_seconds: int,
+) -> dict:
+    if not token_ids:
+        return {}
+    rows = session.scalars(
+        select(TokenSecuritySnapshot)
+        .where(
+            TokenSecuritySnapshot.provider == "rugcheck",
+            TokenSecuritySnapshot.token_id.in_(token_ids),
+            TokenSecuritySnapshot.captured_at >= moment - timedelta(seconds=max_age_seconds),
+            TokenSecuritySnapshot.captured_at <= moment,
+        )
+        .order_by(TokenSecuritySnapshot.captured_at.desc())
+    ).all()
+    latest: dict = {}
+    for evidence in rows:
+        if evidence.token_id in latest:
+            continue
+        payload = evidence.normalized_evidence
+        summary = payload.get("rugcheck_summary") if isinstance(payload, dict) else None
+        if not isinstance(summary, dict):
+            continue
+        latest[evidence.token_id] = summary
+    return latest
 
 
 def _nonnegative_int(value: object) -> int | None:

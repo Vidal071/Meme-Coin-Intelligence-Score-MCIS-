@@ -23,7 +23,7 @@ The score is the sum of all six components. A positive USD price is also require
 - Scores from 50 through 84 produce `WATCH`.
 - A score of at least 85 can produce `BUY` only when security is `PASS`, market data is fresh, momentum is nonnegative, buy share is at least 60%, price action is at least 8/10, entry is confirmed, and the execution-cost check is explicitly true.
 
-The existing collector supplies market snapshots only. It does not collect top-holder data, mint/freeze authority status, RugCheck results, candle structure, or a price-impact estimate. Current database evaluations are therefore incomplete and cannot emit `BUY`. The ranking endpoint reports this limitation in each row.
+The collector stores RugCheck summary evidence and capped Helius holder scans when enabled. These provider results remain separate from the MCIS components: top-holder concentration, verified mint/freeze authority status, candle structure, and a price-impact estimate are not yet fully validated or governed by project policy. Current database evaluations are therefore incomplete and cannot emit `BUY`. The ranking endpoint exposes RugCheck and holder evidence separately from the score.
 
 ## API
 

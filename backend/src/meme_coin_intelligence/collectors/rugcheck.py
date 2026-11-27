@@ -19,6 +19,7 @@ from meme_coin_intelligence.core.config import Settings
 class RugCheckConfig:
     base_url: str
     report_path: str
+    summary_path: str
     rate_limit_per_minute: int
     api_key: str
     timeout_seconds: float
@@ -32,6 +33,7 @@ class RugCheckConfig:
         return cls(
             base_url=settings.rugcheck_base_url,
             report_path=settings.rugcheck_report_path,
+            summary_path=settings.rugcheck_summary_path,
             rate_limit_per_minute=settings.rugcheck_rate_limit_per_minute,
             api_key=settings.rugcheck_api_key,
             timeout_seconds=settings.collector_timeout_seconds,
@@ -70,9 +72,16 @@ class RugCheckClient:
             await self._http.aclose()
 
     async def fetch_report(self, mint: str) -> FetchResult:
+        return await self._fetch(mint, self._config.report_path)
+
+    async def fetch_summary(self, mint: str) -> FetchResult:
+        """Fetch the documented compact report summary."""
+        return await self._fetch(mint, self._config.summary_path)
+
+    async def _fetch(self, mint: str, endpoint_path: str) -> FetchResult:
         if not mint.strip():
             raise ValueError("mint must not be blank")
-        path = self._config.report_path.format(mint=quote(mint, safe=""))
+        path = endpoint_path.format(mint=quote(mint, safe=""))
         params = {"mint": mint}
         try:
             async for attempt in AsyncRetrying(

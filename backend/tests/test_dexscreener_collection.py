@@ -455,11 +455,11 @@ async def test_security_report_is_saved_and_linked_to_observed_token() -> None:
     store = MemoryStore()
     security = _FakeSecuritySource(
         FetchResult(
-            endpoint=f"/v1/tokens/{token}/report",
+            endpoint=f"/v1/tokens/{token}/report/summary",
             request_params={"mint": token},
             http_status=200,
             raw_body=b'{"score":12}',
-            parsed={"score": 12},
+            parsed={"score": 12, "score_normalised": 9, "risks": []},
             parse_error=None,
             transport_error=None,
         )
@@ -478,7 +478,13 @@ async def test_security_report_is_saved_and_linked_to_observed_token() -> None:
     assert summary.security_succeeded == 1
     assert summary.security_failed == 0
     assert security.requested == [token]
-    assert store.security_evidence == [(token, "rugcheck", None)]
+    assert store.security_evidence == [(token, "rugcheck", {
+        "rugcheck_summary": {
+            "provider_score_raw": 12, "provider_score_normalised": 9,
+            "lp_locked_pct": None, "token_program": None, "token_type": None,
+            "provider_error": None, "risks": [],
+        }
+    })]
     assert any(item["source"] == "rugcheck" for item in store.payloads)
 
 
@@ -563,7 +569,7 @@ class _FakeSecuritySource:
         self.error = error
         self.requested: list[str] = []
 
-    async def fetch_report(self, mint: str) -> FetchResult:
+    async def fetch_summary(self, mint: str) -> FetchResult:
         self.requested.append(mint)
         if self.error is not None:
             raise self.error

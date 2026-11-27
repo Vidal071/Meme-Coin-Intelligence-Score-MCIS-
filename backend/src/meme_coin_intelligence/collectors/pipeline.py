@@ -5,6 +5,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 from meme_coin_intelligence.analytics.holders import aggregate_token_account_pages
@@ -186,7 +187,7 @@ async def collect_observed_profiles(
                     notes.append({"reason": "shutdown"})
                     break
                 try:
-                    fetched = await security_source.fetch_report(address)
+                    fetched = await security_source.fetch_summary(address)
                 except Exception as exc:
                     security_failed += 1
                     notes.append(
@@ -213,6 +214,9 @@ async def collect_observed_profiles(
                         stored_security.raw_payload_id,
                         now(),
                         provider=RUGCHECK_SOURCE,
+                        normalized_evidence={
+                            "rugcheck_summary": normalize_rugcheck_summary(fetched.parsed)
+                        },
                     )
                     security_succeeded += 1
                 else:
@@ -408,6 +412,55 @@ def _holder_page_count(fetched: FetchResult) -> int | None:
     ):
         return None
     return max(1, (total + limit - 1) // limit)
+
+
+def normalize_rugcheck_summary(payload: Any) -> dict[str, Any] | None:
+    """Whitelist documented RugCheck summary fields without interpreting risk."""
+    if not isinstance(payload, dict):
+        return None
+
+    def integer(value: Any) -> int | None:
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    def number(value: Any) -> str | None:
+        if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+            return None
+        converted = Decimal(str(value))
+        return str(converted) if converted.is_finite() else None
+
+    risks: list[dict[str, Any]] | None = None
+    raw_risks = payload.get("risks")
+    if isinstance(raw_risks, list):
+        risks = []
+        for risk in raw_risks:
+            if not isinstance(risk, dict):
+                continue
+            risks.append(
+                {
+                    "description": (
+                        risk.get("description")
+                        if isinstance(risk.get("description"), str)
+                        else None
+                    ),
+                    "level": risk.get("level") if isinstance(risk.get("level"), str) else None,
+                    "name": risk.get("name") if isinstance(risk.get("name"), str) else None,
+                    "score": integer(risk.get("score")),
+                    "value": risk.get("value") if isinstance(risk.get("value"), str) else None,
+                }
+            )
+    return {
+        "provider_score_raw": integer(payload.get("score")),
+        "provider_score_normalised": integer(payload.get("score_normalised")),
+        "lp_locked_pct": number(payload.get("lpLockedPct")),
+        "token_program": (
+            payload.get("tokenProgram") if isinstance(payload.get("tokenProgram"), str) else None
+        ),
+        "token_type": (
+            payload.get("tokenType") if isinstance(payload.get("tokenType"), str) else None
+        ),
+        "provider_error": payload.get("error") if isinstance(payload.get("error"), str) else None,
+        "risks": risks,
+    }
 
 
 def _failed_status(fetched: FetchResult) -> bool:
