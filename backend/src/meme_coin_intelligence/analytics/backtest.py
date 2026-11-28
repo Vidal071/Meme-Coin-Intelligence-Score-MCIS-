@@ -19,6 +19,7 @@ class BacktestConfig:
     sol_usd_price: Decimal
     position_size_sol: Decimal = Decimal("0.05")
     horizon: timedelta = timedelta(minutes=15)
+    max_exit_delay: timedelta = timedelta(minutes=5)
     fee_bps_per_side: Decimal = Decimal("100")
     slippage_bps_per_side: Decimal = Decimal("100")
 
@@ -56,6 +57,8 @@ def run_backtest(observations: list[BacktestObservation], config: BacktestConfig
     """
     if config.sol_usd_price <= 0 or config.position_size_sol <= 0 or config.horizon <= timedelta(0):
         raise ValueError("capital, SOL price, and horizon must be positive")
+    if config.max_exit_delay < timedelta(0):
+        raise ValueError("max_exit_delay must be nonnegative")
     if not (Decimal(0) <= config.fee_bps_per_side <= Decimal(10000)):
         raise ValueError("fee_bps_per_side must be between 0 and 10000")
     if not (Decimal(0) <= config.slippage_bps_per_side < Decimal(10000)):
@@ -89,6 +92,7 @@ def run_backtest(observations: list[BacktestObservation], config: BacktestConfig
                 if row.token_address == entry.token_address
                 and (entry.pair_address is None or row.pair_address == entry.pair_address)
                 and row.captured_at >= target
+                and row.captured_at <= target + config.max_exit_delay
                 and row.price_usd is not None
                 and row.price_usd > 0
             ),

@@ -37,7 +37,7 @@ The ranking endpoint exposes provider evidence separately from the score. Candle
 - `POST /api/v1/mcis/evaluate` persists an append-only evaluation per current token snapshot. It requires `X-Admin-Key` and does not call an external provider.
 - `POST /api/v1/mcis/backtest` evaluates persisted point-in-time signals. It requires explicit SOL/USD, horizon, fee, and slippage assumptions, plus `X-Admin-Key`.
 
-Model version is stored with each evaluation. The backtest selects the latest evaluation for each snapshot and version. A signal is considered available only after its evaluation timestamp; the paper fill uses the first later market snapshot, then exits at the first same-token snapshot at or after the configured horizon. If a signal has no later fill snapshot or exit, it is counted as skipped.
+Model version is stored with each evaluation. The backtest selects the latest evaluation for each snapshot and version. A signal is considered available only after its evaluation timestamp; the paper fill uses the first later market snapshot, then exits at the first same-pair snapshot between the configured horizon and `max_exit_delay_minutes` later (5 minutes by default). If a signal has no later fill snapshot or timely exit, it is counted as skipped. Report skipped signals alongside returns.
 
 ## Current limitations
 

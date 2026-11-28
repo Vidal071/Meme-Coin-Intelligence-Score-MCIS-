@@ -12,4 +12,6 @@ Admin-protected endpoints:
 
 Historical research uses `POST /api/v1/mcis/backtest` with a fixed horizon (15 minutes by default), 0.05 SOL starting capital, and explicit per-side fees and slippage. It opens one position at a time, reserves the entry fee, and reduces position notional if the remaining balance falls. It does not model priority fees, MEV, partial fills, pool price impact, or SOL/USD movement while a position is open. Include these limits in any performance review.
 
+An exit must have a valid same-pair snapshot between the target horizon and `max_exit_delay_minutes` afterward (default: 5 minutes). If none exists, the signal is counted as skipped, not held until a much later price appears. Report skipped signals alongside performance: missing exits can bias the measured returns toward tokens with surviving data.
+
 The current collector lacks the risk and entry evidence needed to produce a qualifying BUY. Paper entries remain unavailable until those inputs are integrated and independently validated. Do not weaken the entry requirement to create sample trades.

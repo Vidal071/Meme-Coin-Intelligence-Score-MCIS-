@@ -8,6 +8,7 @@ from meme_coin_intelligence.analytics.backtest import (
     BacktestObservation,
     run_backtest,
 )
+from meme_coin_intelligence.api.mcis import BacktestRequest
 
 
 def test_backtest_uses_only_future_horizon_fill_and_explicit_costs() -> None:
@@ -36,6 +37,54 @@ def test_backtest_skips_buy_without_a_horizon_exit() -> None:
     )
     assert result.trades == ()
     assert result.skipped == 1
+
+
+def test_backtest_skips_exit_after_allowed_delay() -> None:
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    rows = [
+        BacktestObservation("mint", start, Decimal("1"), "BUY", "pool-a"),
+        BacktestObservation("mint", start + timedelta(minutes=14), Decimal("2"), "WATCH", "pool-a"),
+        BacktestObservation("mint", start + timedelta(minutes=21), Decimal("3"), "WATCH", "pool-a"),
+    ]
+    result = run_backtest(rows, BacktestConfig(sol_usd_price=Decimal("200")))
+    assert result.trades == ()
+    assert result.skipped == 1
+
+
+def test_backtest_uses_first_valid_exit_inside_allowed_delay() -> None:
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    rows = [
+        BacktestObservation("mint", start, Decimal("1"), "BUY"),
+        BacktestObservation("mint", start + timedelta(minutes=16), Decimal("1.2"), "WATCH"),
+        BacktestObservation("mint", start + timedelta(minutes=20), Decimal("3"), "WATCH"),
+    ]
+    result = run_backtest(rows, BacktestConfig(sol_usd_price=Decimal("200")))
+    assert len(result.trades) == 1
+    assert result.trades[0].exit_at == start + timedelta(minutes=16)
+
+
+def test_backtest_rejects_negative_exit_delay() -> None:
+    with pytest.raises(ValueError, match="max_exit_delay"):
+        run_backtest(
+            [],
+            BacktestConfig(
+                sol_usd_price=Decimal("200"), max_exit_delay=timedelta(seconds=-1)
+            ),
+        )
+
+
+def test_backtest_api_has_explicit_exit_delay_assumption() -> None:
+    request = BacktestRequest(
+        sol_usd_price=Decimal("200"), fee_bps_per_side=100, slippage_bps_per_side=100
+    )
+    assert request.max_exit_delay_minutes == 5
+    with pytest.raises(ValueError):
+        BacktestRequest(
+            sol_usd_price=Decimal("200"),
+            fee_bps_per_side=100,
+            slippage_bps_per_side=100,
+            max_exit_delay_minutes=-1,
+        )
 
 
 def test_backtest_does_not_exit_on_a_different_pair() -> None:
