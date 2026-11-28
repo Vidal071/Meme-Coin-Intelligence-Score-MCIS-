@@ -25,7 +25,8 @@ def test_admin_evaluation_is_persisted_and_incomplete_data_stays_watch(test_sett
     token = address_for(uuid.uuid4().int)
     quote = address_for(uuid.uuid4().int)
     pair = address_for(uuid.uuid4().int)
-    now = datetime.now(UTC).replace(microsecond=0)
+    # Later evidence captured at now + 1s must already be in the past when ranked.
+    now = datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=2)
     payload = [_market(pair, token, quote, liquidity=20000, volume=1000, buys=20, sells=10)]
     collection_id, raw_id = _seed(test_settings, payload, now)
     with _session(test_settings) as session:
