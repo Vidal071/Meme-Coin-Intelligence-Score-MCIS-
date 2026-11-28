@@ -31,6 +31,7 @@ router = APIRouter(prefix="/api/v1/mcis", tags=["mcis"])
 class BacktestRequest(BaseModel):
     sol_usd_price: Decimal = Field(gt=0)
     horizon_minutes: int = Field(default=15, ge=1, le=1440)
+    max_exit_delay_minutes: int = Field(default=5, ge=0, le=1440)
     fee_bps_per_side: Decimal = Field(ge=0, le=10000)
     slippage_bps_per_side: Decimal = Field(ge=0, lt=10000)
 
@@ -194,6 +195,7 @@ def run_mcis_backtest(
         BacktestConfig(
             sol_usd_price=payload.sol_usd_price,
             horizon=timedelta(minutes=payload.horizon_minutes),
+            max_exit_delay=timedelta(minutes=payload.max_exit_delay_minutes),
             fee_bps_per_side=payload.fee_bps_per_side,
             slippage_bps_per_side=payload.slippage_bps_per_side,
         ),
@@ -210,6 +212,7 @@ def run_mcis_backtest(
             "maximum_position_sol": "0.05",
             "sol_usd_price": str(payload.sol_usd_price),
             "horizon_minutes": payload.horizon_minutes,
+            "max_exit_delay_minutes": payload.max_exit_delay_minutes,
             "fee_bps_per_side": str(payload.fee_bps_per_side),
             "slippage_bps_per_side": str(payload.slippage_bps_per_side),
             "model_version": "mcis-hybrid-v1",
