@@ -66,3 +66,4 @@ python -m meme_coin_intelligence.worker
 | [docs/roadmap.md](docs/roadmap.md) | Delivered capabilities and remaining data gaps |
 | [docs/testing-strategy.md](docs/testing-strategy.md) | Broader test plan |
 | [docs/dependencies.md](docs/dependencies.md) | Earlier dependency notes |
+| [docs/discovery-latency.md](docs/discovery-latency.md) | Read-only measurement of first observed Solana pairs and its coverage limits |
