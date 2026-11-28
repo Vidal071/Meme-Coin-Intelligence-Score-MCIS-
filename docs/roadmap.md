@@ -24,6 +24,8 @@ The active collector supplies market data, optional capped Helius holder and par
 
 ## Next priorities
 
+The pending discovery-latency report measures first stored observation against the provider's pair creation time. It does not establish coverage of all newly created pairs; that requires an independent time-stamped reference feed and a matched denominator.
+
 1. Implement conservative Token-2022 extension interpretation and preserve holder concentration as evidence until trusted pool, burn, escrow, and program-wallet labels are available.
 2. Add an explicit execution-cost/price-impact estimate for the capped 0.05 SOL simulation, then calibrate fee and slippage assumptions against observed Axiom fills.
 3. Review a sufficiently large frozen sample of backtests, including cost sensitivity and drawdown, before treating `BUY` as useful.
