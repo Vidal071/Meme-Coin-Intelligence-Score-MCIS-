@@ -1,13 +1,17 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
+from tests.test_schema import _seed_snapshot
 
 from meme_coin_intelligence.analytics.discovery import (
     FirstObservation,
     first_observation_query,
     summarize_first_observations,
 )
+from meme_coin_intelligence.db.models import Pair
+from meme_coin_intelligence.db.session import create_db_engine
 
 START = datetime(2026, 11, 28, tzinfo=UTC)
 
@@ -68,3 +72,32 @@ def test_query_filters_after_ranking_across_history() -> None:
     assert sql.index("row_number() OVER") < sql.index("observation_number =")
     assert "captured_at >=" in sql
     assert "pairs.chain =" in sql
+
+
+def test_first_observation_query_executes_against_postgres(test_settings) -> None:
+    engine = create_db_engine(test_settings.database_url)
+    try:
+        with engine.connect() as connection:
+            transaction = connection.begin()
+            try:
+                graph = _seed_snapshot(connection)
+                rows = connection.execute(
+                    first_observation_query(
+                        START - timedelta(days=30), START + timedelta(days=1)
+                    )
+                ).all()
+                pair_address = connection.execute(
+                    select(Pair.pair_address).where(Pair.id == graph["pair_id"])
+                ).scalar_one()
+                matching = [row for row in rows if row.pair_address == pair_address]
+                assert len(matching) == 1
+                row = matching[0]
+                assert row.pair_created_at is None
+                assert (
+                    summarize_first_observations([FirstObservation(*row)])
+                    .pair_creation_time_missing == 1
+                )
+            finally:
+                transaction.rollback()
+    finally:
+        engine.dispose()
