@@ -71,6 +71,20 @@ def test_admin_evaluation_is_persisted_and_incomplete_data_stays_watch(test_sett
     assert rejected_entry.json()["detail"] == "evaluation_not_eligible_for_paper_entry"
     with _session(test_settings) as session:
         token_id = session.scalar(select(Token.id).where(Token.address == token))
+        vault_address = address_for(uuid.uuid4().int)
+        session.add(
+            TokenSecuritySnapshot(
+                token_id=token_id,
+                collection_id=collection_id,
+                raw_payload_id=raw_id,
+                provider="pumpswap_vault",
+                captured_at=now,
+                normalization_version=1,
+                normalized_evidence={
+                    "pool_vault": {"pool": pair, "mint": token, "vault": vault_address, "slot": 123}
+                },
+            )
+        )
         session.add(
             TokenSecuritySnapshot(
                 id=uuid.uuid4(),
@@ -158,6 +172,9 @@ def test_admin_evaluation_is_persisted_and_incomplete_data_stays_watch(test_sett
     assert ranking.status_code == 200
     ranked_item = next(row for row in ranking.json()["items"] if row["token_address"] == token)
     assert ranked_item["components"]["holders"] is None
+    assert ranked_item["liquidity_pair_evidence"]["pool"] == pair
+    assert ranked_item["liquidity_pair_evidence"]["vault"] == vault_address
+    assert ranked_item["liquidity_pair_evidence"]["verified_check"] == "vault_identity"
     assert ranked_item["holder_evidence"]["complete"] is True
     assert ranked_item["holder_evidence"]["top10_holder_pct"] == "42"
     assert ranked_item["holder_evidence"]["scoring_eligible"] is False
@@ -167,7 +184,7 @@ def test_admin_evaluation_is_persisted_and_incomplete_data_stays_watch(test_sett
     assert ranked_item["security_input_blockers"] == {
         "top10_holder_pct": "holder_account_classification_unverified",
         "holder_risk_clear": "holder_account_classification_unverified",
-        "liquidity_risk_clear": "liquidity_pair_evidence_missing",
+        "liquidity_risk_clear": "liquidity_pair_risk_check_missing",
         "honeypot_detected": "risk_check_coverage_unknown",
         "rug_indicator_detected": "risk_check_coverage_unknown",
     }
@@ -303,6 +320,7 @@ def test_admin_evaluation_is_persisted_and_incomplete_data_stays_watch(test_sett
     with _session(test_settings) as session:
         later = current_rankings(session, now=now + timedelta(seconds=902), limit=500)
     expired = next(row for row in later if row["token_address"] == token)
+    assert expired["liquidity_pair_evidence"] is None
     assert expired["holder_evidence"] is None
     assert expired["rugcheck_evidence"] is None
     assert expired["authority_evidence"] is None

@@ -103,6 +103,9 @@ def current_rankings(
         .order_by(snapshot_ranked.c.captured_at.desc())
         .limit(max(limit * 3, limit))
     ).all()
+    pair_vaults = _pair_vault_evidence(
+        session, [row[2] for row in rows], moment=moment, max_age_seconds=max_age_seconds
+    )
     holder_evidence = _latest_holder_evidence(
         session,
         [row[3] for row in rows],
@@ -273,7 +276,9 @@ def current_rankings(
             "security_input_blockers": _security_input_blockers(
                 by_address_holder[item.token_address],
                 by_address_rugcheck[item.token_address],
+                pair_vaults.get(by_address[item.token_address][4]),
             ),
+            "liquidity_pair_evidence": pair_vaults.get(by_address[item.token_address][4]),
             "holder_evidence": by_address_holder[item.token_address],
             "rugcheck_evidence": by_address_rugcheck[item.token_address],
             "authority_evidence": by_address_authority[item.token_address],
@@ -289,7 +294,52 @@ def current_rankings(
     ]
 
 
-def _security_input_blockers(holder: dict | None, rugcheck: dict | None) -> dict[str, str]:
+def _pair_vault_evidence(session: Session, snapshot_ids: list, *, moment, max_age_seconds):
+    """Read vault proof only for the selected snapshot's token, pair, and collection."""
+    if not snapshot_ids:
+        return {}
+    vault = TokenSecuritySnapshot.normalized_evidence["pool_vault"]
+    matches = session.execute(
+        select(TokenSnapshot.id, TokenSecuritySnapshot)
+        .select_from(TokenSnapshot)
+        .join(Token, Token.id == TokenSnapshot.token_id)
+        .join(Pair, Pair.id == TokenSnapshot.pair_id)
+        .join(
+            TokenSecuritySnapshot,
+            (TokenSecuritySnapshot.token_id == TokenSnapshot.token_id)
+            & (TokenSecuritySnapshot.collection_id == TokenSnapshot.collection_id),
+        )
+        .where(
+            TokenSnapshot.id.in_(snapshot_ids),
+            TokenSecuritySnapshot.provider == "pumpswap_vault",
+            TokenSecuritySnapshot.captured_at.between(
+                moment - timedelta(seconds=max_age_seconds), moment
+            ),
+            vault["pool"].astext == Pair.pair_address,
+            vault["mint"].astext == Token.address,
+        )
+    ).all()
+    result = {}
+    for snapshot_id, evidence in matches:
+        proof = evidence.normalized_evidence["pool_vault"]
+        if not isinstance(proof.get("vault"), str) or _nonnegative_int(proof.get("slot")) is None:
+            continue
+        result[snapshot_id] = {
+            "source": evidence.provider,
+            "evidence_id": str(evidence.id),
+            "captured_at": evidence.captured_at.isoformat(),
+            "pool": proof["pool"],
+            "mint": proof["mint"],
+            "vault": proof["vault"],
+            "slot": proof["slot"],
+            "verified_check": "vault_identity",
+        }
+    return result
+
+
+def _security_input_blockers(
+    holder: dict | None, rugcheck: dict | None, pair_vault: dict | None
+) -> dict[str, str]:
     """Explain why provider evidence cannot yet populate these scoring inputs."""
     holder_blocker = holder["scoring_blocker"] if holder else "fresh_holder_scan_missing"
     risk_blocker = (
@@ -298,7 +348,9 @@ def _security_input_blockers(holder: dict | None, rugcheck: dict | None) -> dict
     return {
         "top10_holder_pct": holder_blocker,
         "holder_risk_clear": holder_blocker,
-        "liquidity_risk_clear": "liquidity_pair_evidence_missing",
+        "liquidity_risk_clear": (
+            "liquidity_pair_risk_check_missing" if pair_vault else "liquidity_pair_evidence_missing"
+        ),
         "honeypot_detected": risk_blocker,
         "rug_indicator_detected": risk_blocker,
     }
