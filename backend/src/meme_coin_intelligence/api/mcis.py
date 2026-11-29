@@ -19,6 +19,7 @@ from meme_coin_intelligence.analytics.execution_costs import estimate_round_trip
 from meme_coin_intelligence.analytics.service import current_rankings
 from meme_coin_intelligence.api.operations import admin_authorized
 from meme_coin_intelligence.db.models import (
+    ExecutionCostCheck,
     MCISEvaluation,
     Pair,
     Token,
@@ -38,7 +39,8 @@ class BacktestRequest(BaseModel):
 
 
 class ExecutionCostRequest(BaseModel):
-    reference_price_usd: Decimal = Field(gt=0)
+    snapshot_id: UUID
+    quote_observed_at: datetime
     sol_usd_price: Decimal = Field(gt=0)
     buy_size_sol: Decimal = Field(gt=0, le=Decimal("0.05"))
     buy_quote_tokens: Decimal = Field(gt=0)
@@ -61,7 +63,7 @@ def mcis_rankings(
             limit=limit,
         )
     return {
-        "score_version": "mcis-hybrid-v1",
+        "score_version": "mcis-hybrid-v2",
         "count": len(items),
         "items": items,
         "note": (
@@ -145,7 +147,7 @@ def run_mcis_backtest(
             .join(Pair, Pair.id == TokenSnapshot.pair_id)
             .where(
                 latest.c.rn == 1,
-                latest.c.score_version == "mcis-hybrid-v1",
+                latest.c.score_version == "mcis-hybrid-v2",
                 Token.chain == "solana",
             )
             .order_by(Token.address, Pair.pair_address, latest.c.evaluated_at)
@@ -227,7 +229,7 @@ def run_mcis_backtest(
             "max_exit_delay_minutes": payload.max_exit_delay_minutes,
             "fee_bps_per_side": str(payload.fee_bps_per_side),
             "slippage_bps_per_side": str(payload.slippage_bps_per_side),
-            "model_version": "mcis-hybrid-v1",
+            "model_version": "mcis-hybrid-v2",
         },
         "trades": [
             {
@@ -256,10 +258,69 @@ def check_execution_cost(
     """Estimate manual Axiom quote friction; this never sends or authorizes a trade."""
     if not admin_authorized(request.app.state.settings.admin_api_key, x_admin_key):
         raise HTTPException(status_code=401, detail="unauthorized")
-    estimate = estimate_round_trip_cost(**payload.model_dump())
+    now = datetime.now(UTC)
+    quote_at = payload.quote_observed_at
+    if quote_at.tzinfo is None or quote_at.utcoffset() is None:
+        raise HTTPException(status_code=422, detail="quote_observed_at_must_include_timezone")
+    quote_age = now - quote_at.astimezone(UTC)
+    if quote_age < timedelta(seconds=-5) or quote_age > timedelta(seconds=60):
+        raise HTTPException(status_code=422, detail="quote_must_be_within_last_60_seconds")
+    with Session(request.app.state.engine) as session:
+        snapshot = session.get(TokenSnapshot, payload.snapshot_id)
+        if snapshot is None:
+            raise HTTPException(status_code=404, detail="snapshot_not_found")
+        if snapshot.price is None or snapshot.price <= 0:
+            raise HTTPException(status_code=409, detail="snapshot_reference_price_unavailable")
+        if snapshot.captured_at > quote_at.astimezone(UTC):
+            raise HTTPException(status_code=422, detail="quote_predates_reference_snapshot")
+        if now - snapshot.captured_at > timedelta(
+            seconds=request.app.state.settings.snapshot_max_age_seconds
+        ):
+            raise HTTPException(status_code=409, detail="reference_snapshot_is_stale")
+        estimate = estimate_round_trip_cost(
+            reference_price_usd=snapshot.price,
+            sol_usd_price=payload.sol_usd_price,
+            buy_size_sol=payload.buy_size_sol,
+            buy_quote_tokens=payload.buy_quote_tokens,
+            sell_quote_sol=payload.sell_quote_sol,
+            fee_bps_per_side=payload.fee_bps_per_side,
+            network_cost_sol_per_side=payload.network_cost_sol_per_side,
+            maximum_allowed_bps=payload.maximum_allowed_bps,
+        )
+        evidence = ExecutionCostCheck(
+            token_id=snapshot.token_id,
+            snapshot_id=snapshot.id,
+            source="axiom_manual",
+            quote_observed_at=quote_at.astimezone(UTC),
+            checked_at=now,
+            reference_price_usd=snapshot.price,
+            sol_usd_price=payload.sol_usd_price,
+            buy_size_sol=payload.buy_size_sol,
+            buy_quote_tokens=payload.buy_quote_tokens,
+            sell_quote_sol=payload.sell_quote_sol,
+            fee_bps_per_side=payload.fee_bps_per_side,
+            network_cost_sol_per_side=payload.network_cost_sol_per_side,
+            maximum_allowed_bps=payload.maximum_allowed_bps,
+            buy_price_impact_bps=estimate.buy_price_impact_bps,
+            sell_price_impact_bps=estimate.sell_price_impact_bps,
+            round_trip_fee_bps=estimate.round_trip_fee_bps,
+            round_trip_network_cost_bps=estimate.round_trip_network_cost_bps,
+            estimated_round_trip_cost_bps=estimate.estimated_round_trip_cost_bps,
+            passed=estimate.passed,
+        )
+        session.add(evidence)
+        session.flush()
+        check_id = evidence.id
+        token_id = evidence.token_id
+        session.commit()
     return {
+        "check_id": str(check_id),
+        "snapshot_id": str(payload.snapshot_id),
+        "token_id": str(token_id),
+        "quote_observed_at": quote_at.isoformat(),
+        "checked_at": now.isoformat(),
         **estimate.as_dict(),
-        "quote_source": "manual_operator_input",
+        "quote_source": "axiom_manual",
         "note": (
             "Informational estimate only. Passing the supplied limit does not produce a BUY "
             "signal or authorize a paper/live trade."

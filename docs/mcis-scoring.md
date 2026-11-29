@@ -2,7 +2,7 @@
 
 ## What the current version evaluates
 
-`mcis-hybrid-v1` combines deterministic market scoring with a separate hard risk gate. The outputs are the quality score (0–100) and a research signal (`BUY`, `WATCH`, or `REJECT`). AI does not set scores or override risk checks.
+`mcis-hybrid-v2` combines deterministic market scoring with a separate hard risk gate. The outputs are the quality score (0–100) and a research signal (`BUY`, `WATCH`, or `REJECT`). AI does not set scores or override risk checks. The version bump records the added Token-2022 review and fresh execution-cost evidence gates; prior v1 evaluations remain unchanged.
 
 | Component | Maximum | Current rule |
 | --- | ---: | --- |
@@ -21,7 +21,7 @@ The score is the sum of all six components. A positive USD price is also require
 - Incomplete evidence produces `WATCH`; unknown security evidence is never `PASS`.
 - A complete score below 50 produces `REJECT`.
 - Scores from 50 through 84 produce `WATCH`.
-- A score of at least 85 can produce `BUY` only when security is `PASS`, market data is fresh, momentum is nonnegative, buy share is at least 60%, price action is at least 8/10, entry is confirmed, and the execution-cost check is explicitly true.
+- A score of at least 85 can produce `BUY` only when security is `PASS`, market data is fresh, momentum is nonnegative, buy share is at least 60%, price action is at least 8/10, entry is confirmed, and a fresh, passing execution-cost check is linked to the same market snapshot.
 
 The collector stores RugCheck summary evidence and capped Helius holder and parsed mint-authority evidence when enabled. A complete finalized mint response feeds the existing hard gate: an active mint or freeze authority yields `REJECT`. Revoked authorities alone do not make security pass or produce an MCIS score. Unknown or unsupported formats stay `NULL`.
 
@@ -36,10 +36,10 @@ The ranking endpoint exposes provider evidence separately from the score. Candle
 - `GET /api/v1/mcis/rankings?limit=100` evaluates latest stored primary-pair snapshots and returns score, ranking order, signal, components, data quality, reasons, and warnings. It is read-only.
 - `POST /api/v1/mcis/evaluate` persists an append-only evaluation per current token snapshot. It requires `X-Admin-Key` and does not call an external provider.
 - `POST /api/v1/mcis/backtest` evaluates persisted point-in-time signals. It requires explicit SOL/USD, horizon, fee, and slippage assumptions, plus `X-Admin-Key`.
-- `POST /api/v1/mcis/execution-cost-check` compares manually entered Axiom buy/sell quote outputs with a reference spot price, adds explicit per-side fee and network-cost inputs, and compares the result with an operator-supplied maximum. It is an informational calculation only; passing it does not alter a ranking or authorize a paper/live trade. Fees already reflected in quote outputs must not be entered a second time.
+- `POST /api/v1/mcis/execution-cost-check` compares manually entered Axiom buy/sell quote outputs with a fresh market snapshot price, adds explicit per-side fee and network-cost inputs, and compares the result with an operator-supplied maximum. It stores an append-only record linked to the token snapshot; a quote must be no more than 60 seconds old. A fresh passing record for the same snapshot is required for `BUY`. It never authorizes a paper/live trade. Fees already reflected in quote outputs must not be entered a second time.
 
 Model version is stored with each evaluation. The backtest selects the latest evaluation for each snapshot and version. A signal is considered available only after its evaluation timestamp; the paper fill uses the first later market snapshot, then exits at the first same-pair snapshot between the configured horizon and `max_exit_delay_minutes` later (5 minutes by default). If a signal has no later fill snapshot or timely exit, it is counted as skipped. Report skipped signals alongside returns.
 
 ## Current limitations
 
-RugCheck and Helius security/holder evidence are optional and capped. GeckoTerminal minute candles are also optional, capped, and stored separately. Buyer-wallet uniqueness remains unavailable. The manual execution-cost check depends on accurate, same-size, current Axiom quote values and a user-supplied cost limit; it is not yet recorded with MCIS evaluations. The 15-minute market snapshot freshness limit comes from `SNAPSHOT_MAX_AGE_SECONDS`; price-structure candle evidence has a stricter 5-minute freshness limit. Backtest fee and slippage inputs are assumptions, not verified Axiom fills. Calibrate them before interpreting strategy performance.
+RugCheck and Helius security/holder evidence are optional and capped. GeckoTerminal minute candles are also optional, capped, and stored separately. Buyer-wallet uniqueness remains unavailable. The manual execution-cost check depends on accurate, same-size, current Axiom quote values and a user-supplied cost limit. The 15-minute market snapshot freshness limit comes from `SNAPSHOT_MAX_AGE_SECONDS`; price-structure candle evidence has a stricter 5-minute freshness limit. Backtest fee and slippage inputs are assumptions, not verified Axiom fills. Calibrate them before interpreting strategy performance.

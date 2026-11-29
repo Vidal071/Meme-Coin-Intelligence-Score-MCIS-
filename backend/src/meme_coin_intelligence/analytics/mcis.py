@@ -51,7 +51,7 @@ class MCISResult:
         return result
 
 
-SCORE_VERSION = "mcis-hybrid-v1"
+SCORE_VERSION = "mcis-hybrid-v2"
 MIN_LIQUIDITY_USD = Decimal("5000")
 MIN_5M_TXNS = 10
 

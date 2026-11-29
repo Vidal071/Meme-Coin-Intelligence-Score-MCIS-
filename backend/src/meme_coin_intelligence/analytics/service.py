@@ -15,6 +15,7 @@ from meme_coin_intelligence.analytics.mcis import MCISInput, evaluate_mcis
 from meme_coin_intelligence.analytics.ranking import RankedEvaluation, rank_evaluations
 from meme_coin_intelligence.db.models import (
     CollectionRun,
+    ExecutionCostCheck,
     MarketCandle,
     Pair,
     SnapshotMetric,
@@ -119,6 +120,11 @@ def current_rankings(
         moment=moment,
         max_age_seconds=max_age_seconds,
     )
+    execution_cost_checks = _latest_execution_cost_checks(
+        session,
+        [row[2] for row in rows],
+        moment=moment,
+    )
     history_keys = {(row[3], row[4]) for row in rows}
     history_rows = []
     if history_keys:
@@ -175,6 +181,7 @@ def current_rankings(
         is_fresh = timedelta(0) <= age <= timedelta(seconds=max_age_seconds)
         mint_authorities = authority_evidence.get(token_id)
         price_structure = price_structures.get(_pair_id)
+        execution_cost_check = execution_cost_checks.get(snapshot_id)
         evaluation = evaluate_mcis(
             MCISInput(
                 price_usd=price,
@@ -193,6 +200,7 @@ def current_rankings(
                 ),
                 token_extensions_reviewed=_token_extensions_reviewed(mint_authorities),
                 entry_confirmed=price_structure.entry_confirmed if price_structure else False,
+                execution_costs_ok=execution_cost_check.passed if execution_cost_check else None,
                 # Holder data is exposed separately until LP/burn/escrow exclusions are defined.
                 price_action_points=price_structure.points if price_structure else None,
             )
@@ -236,6 +244,10 @@ def current_rankings(
         address: price_structures.get(pair_id)
         for address, _, _, _, _, _, _, _, pair_id in results
     }
+    by_address_execution_cost = {
+        address: execution_cost_checks.get(snapshot_id)
+        for address, _, _, _, _, snapshot_id, _, _, _ in results
+    }
     return [
         {
             "rank": index,
@@ -255,6 +267,9 @@ def current_rankings(
             "rugcheck_evidence": by_address_rugcheck[item.token_address],
             "authority_evidence": by_address_authority[item.token_address],
             "price_action_evidence": _structure_dict(by_address_structure[item.token_address]),
+            "execution_cost_evidence": _execution_cost_dict(
+                by_address_execution_cost[item.token_address]
+            ),
             "data_quality": by_address_result[item.token_address].data_quality,
             "reasons": list(by_address_result[item.token_address].reasons),
             "warnings": list(by_address_result[item.token_address].warnings),
@@ -451,6 +466,32 @@ def _latest_price_structures(
     }
 
 
+def _latest_execution_cost_checks(
+    session: Session,
+    snapshot_ids: list,
+    *,
+    moment: datetime,
+) -> dict:
+    if not snapshot_ids:
+        return {}
+    freshness = timedelta(seconds=60)
+    rows = session.scalars(
+        select(ExecutionCostCheck)
+        .where(
+            ExecutionCostCheck.snapshot_id.in_(snapshot_ids),
+            ExecutionCostCheck.checked_at >= moment - freshness,
+            ExecutionCostCheck.checked_at <= moment,
+            ExecutionCostCheck.quote_observed_at >= moment - freshness,
+            ExecutionCostCheck.quote_observed_at <= moment,
+        )
+        .order_by(ExecutionCostCheck.checked_at.desc(), ExecutionCostCheck.id.desc())
+    ).all()
+    latest = {}
+    for check in rows:
+        latest.setdefault(check.snapshot_id, check)
+    return latest
+
+
 def _structure_dict(structure: PriceStructure | None) -> dict | None:
     if structure is None:
         return None
@@ -458,6 +499,20 @@ def _structure_dict(structure: PriceStructure | None) -> dict | None:
         "points": structure.points,
         "entry_confirmed": structure.entry_confirmed,
         "reason": structure.reason,
+    }
+
+
+def _execution_cost_dict(check: ExecutionCostCheck | None) -> dict | None:
+    if check is None:
+        return None
+    return {
+        "source": check.source,
+        "checked_at": check.checked_at.isoformat(),
+        "quote_observed_at": check.quote_observed_at.isoformat(),
+        "buy_size_sol": _decimal(check.buy_size_sol),
+        "estimated_round_trip_cost_bps": _decimal(check.estimated_round_trip_cost_bps),
+        "maximum_allowed_bps": _decimal(check.maximum_allowed_bps),
+        "passed": check.passed,
     }
 
 
