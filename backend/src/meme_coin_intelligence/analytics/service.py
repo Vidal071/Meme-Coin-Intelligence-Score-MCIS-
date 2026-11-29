@@ -343,6 +343,11 @@ def _latest_holder_evidence(
             "account_count": _nonnegative_int(scan.get("account_count")),
             "unique_owner_count": _nonnegative_int(scan.get("unique_owner_count")),
             "top10_holder_pct": percentage,
+            "scoring_eligible": False,
+            "scoring_blocker": (
+                "holder_account_classification_unverified"
+                if scan["complete"] else "holder_scan_incomplete"
+            ),
             "reason": scan.get("reason") if isinstance(scan.get("reason"), str) else None,
             "scope_note": (
                 scan.get("scope_note") if isinstance(scan.get("scope_note"), str) else None

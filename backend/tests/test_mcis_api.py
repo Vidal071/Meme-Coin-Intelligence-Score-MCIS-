@@ -159,6 +159,10 @@ def test_admin_evaluation_is_persisted_and_incomplete_data_stays_watch(test_sett
     assert ranked_item["components"]["holders"] is None
     assert ranked_item["holder_evidence"]["complete"] is True
     assert ranked_item["holder_evidence"]["top10_holder_pct"] == "42"
+    assert ranked_item["holder_evidence"]["scoring_eligible"] is False
+    assert ranked_item["holder_evidence"]["scoring_blocker"] == (
+        "holder_account_classification_unverified"
+    )
     assert ranked_item["rugcheck_evidence"]["provider_score_raw"] == 12
     assert ranked_item["rugcheck_evidence"]["provider_score_normalised"] == 7
     assert ranked_item["authority_evidence"]["mint_authority_revoked"] is True
@@ -279,6 +283,7 @@ def test_admin_evaluation_is_persisted_and_incomplete_data_stays_watch(test_sett
     ranked_item = next(row for row in ranking.json()["items"] if row["token_address"] == token)
     assert ranked_item["holder_evidence"]["complete"] is False
     assert ranked_item["holder_evidence"]["top10_holder_pct"] is None
+    assert ranked_item["holder_evidence"]["scoring_blocker"] == "holder_scan_incomplete"
     assert ranked_item["rugcheck_evidence"] is None
     assert ranked_item["authority_evidence"]["complete"] is False
     assert ranked_item["authority_evidence"].get("mint_authority_revoked") is None
