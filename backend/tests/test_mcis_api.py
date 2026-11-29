@@ -163,6 +163,13 @@ def test_admin_evaluation_is_persisted_and_incomplete_data_stays_watch(test_sett
     assert ranked_item["holder_evidence"]["scoring_blocker"] == (
         "holder_account_classification_unverified"
     )
+    assert ranked_item["security_input_blockers"] == {
+        "top10_holder_pct": "holder_account_classification_unverified",
+        "holder_risk_clear": "holder_account_classification_unverified",
+        "liquidity_risk_clear": "liquidity_pair_evidence_missing",
+        "honeypot_detected": "risk_check_coverage_unknown",
+        "rug_indicator_detected": "risk_check_coverage_unknown",
+    }
     assert ranked_item["rugcheck_evidence"]["provider_score_raw"] == 12
     assert ranked_item["rugcheck_evidence"]["provider_score_normalised"] == 7
     assert ranked_item["authority_evidence"]["mint_authority_revoked"] is True
@@ -284,6 +291,10 @@ def test_admin_evaluation_is_persisted_and_incomplete_data_stays_watch(test_sett
     assert ranked_item["holder_evidence"]["complete"] is False
     assert ranked_item["holder_evidence"]["top10_holder_pct"] is None
     assert ranked_item["holder_evidence"]["scoring_blocker"] == "holder_scan_incomplete"
+    assert ranked_item["security_input_blockers"]["top10_holder_pct"] == "holder_scan_incomplete"
+    assert ranked_item["security_input_blockers"]["honeypot_detected"] == (
+        "fresh_risk_report_missing"
+    )
     assert ranked_item["rugcheck_evidence"] is None
     assert ranked_item["authority_evidence"]["complete"] is False
     assert ranked_item["authority_evidence"].get("mint_authority_revoked") is None

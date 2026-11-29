@@ -270,6 +270,10 @@ def current_rankings(
             "risk_status": by_address_result[item.token_address].risk_status,
             "score_version": by_address_result[item.token_address].score_version,
             "components": by_address_result[item.token_address].components,
+            "security_input_blockers": _security_input_blockers(
+                by_address_holder[item.token_address],
+                by_address_rugcheck[item.token_address],
+            ),
             "holder_evidence": by_address_holder[item.token_address],
             "rugcheck_evidence": by_address_rugcheck[item.token_address],
             "authority_evidence": by_address_authority[item.token_address],
@@ -283,6 +287,21 @@ def current_rankings(
         }
         for index, item in enumerate(ranked[:limit], start=1)
     ]
+
+
+def _security_input_blockers(holder: dict | None, rugcheck: dict | None) -> dict[str, str]:
+    """Explain why provider evidence cannot yet populate these scoring inputs."""
+    holder_blocker = holder["scoring_blocker"] if holder else "fresh_holder_scan_missing"
+    risk_blocker = (
+        "risk_check_coverage_unknown" if rugcheck else "fresh_risk_report_missing"
+    )
+    return {
+        "top10_holder_pct": holder_blocker,
+        "holder_risk_clear": holder_blocker,
+        "liquidity_risk_clear": "liquidity_pair_evidence_missing",
+        "honeypot_detected": risk_blocker,
+        "rug_indicator_detected": risk_blocker,
+    }
 
 
 
