@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from uuid import UUID
 
 from sqlalchemy import func, select, tuple_
 from sqlalchemy.orm import Session
@@ -32,6 +33,7 @@ def current_rankings(
     now: datetime | None = None,
     max_age_seconds: int = 900,
     limit: int = 100,
+    collection_id: UUID | None = None,
 ) -> list[dict]:
     """Return latest primary-pair evaluation per Solana token.
 
@@ -93,6 +95,11 @@ def current_rankings(
         .join(snapshot_ranked, snapshot_ranked.c.token_id == Token.id)
         .join(Pair, Pair.id == snapshot_ranked.c.pair_id)
         .where(Token.chain == "solana", snapshot_ranked.c.rn == 1)
+        .where(
+            snapshot_ranked.c.collection_id == collection_id
+            if collection_id is not None
+            else True
+        )
         .order_by(snapshot_ranked.c.captured_at.desc())
         .limit(max(limit * 3, limit))
     ).all()

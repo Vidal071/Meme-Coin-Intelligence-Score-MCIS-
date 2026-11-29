@@ -15,6 +15,7 @@ from meme_coin_intelligence.analytics.backtest import (
     BacktestObservation,
     run_backtest,
 )
+from meme_coin_intelligence.analytics.evaluations import persist_evaluations
 from meme_coin_intelligence.analytics.execution_costs import estimate_round_trip_cost
 from meme_coin_intelligence.analytics.service import current_rankings
 from meme_coin_intelligence.api.operations import admin_authorized
@@ -82,33 +83,11 @@ def evaluate_current_mcis(
     """Persist one auditable MCIS evaluation for each currently ranked token."""
     if not admin_authorized(request.app.state.settings.admin_api_key, x_admin_key):
         raise HTTPException(status_code=401, detail="unauthorized")
-    now = datetime.now(UTC)
-    with Session(request.app.state.engine) as session:
-        items = current_rankings(
-            session,
-            now=now,
-            max_age_seconds=request.app.state.settings.snapshot_max_age_seconds,
-            limit=limit,
-        )
-        for item in items:
-            row = MCISEvaluation(
-                token_id=UUID(item["token_id"]),
-                snapshot_id=UUID(item["snapshot_id"]),
-                evaluated_at=now,
-                score=item["score"],
-                decision=item["signal"],
-                risk_status=item["risk_status"],
-                score_version=item["score_version"],
-                data_quality=item["data_quality"],
-                components=item["components"],
-                reasons=item["reasons"],
-                warnings=item["warnings"],
-            )
-            session.add(row)
-            session.flush()
-            item["evaluation_id"] = str(row.id)
-        session.commit()
-    return {"evaluated_at": now.isoformat(), "count": len(items), "items": items}
+    return persist_evaluations(
+        request.app.state.engine,
+        max_age_seconds=request.app.state.settings.snapshot_max_age_seconds,
+        limit=limit,
+    )
 
 
 @router.post("/backtest")

@@ -12,8 +12,10 @@ from datetime import UTC, datetime, timedelta
 from apscheduler.events import EVENT_JOB_MAX_INSTANCES
 from apscheduler.schedulers.base import STATE_STOPPED
 from apscheduler.schedulers.blocking import BlockingScheduler
+from sqlalchemy.engine import Engine
 
-from meme_coin_intelligence.core.config import get_settings
+from meme_coin_intelligence.analytics.evaluations import persist_evaluations
+from meme_coin_intelligence.core.config import Settings, get_settings
 from meme_coin_intelligence.core.logging import configure_logging, get_logger
 from meme_coin_intelligence.worker.jobs import (
     engine_from_settings,
@@ -41,6 +43,19 @@ def signal_shutdown(stop: threading.Event, scheduler: BlockingScheduler) -> None
     scheduler.shutdown(wait=True)
 
 
+def collect_and_evaluate(engine: Engine, settings: Settings, *, stop: threading.Event) -> None:
+    tick = run_collector_tick(engine, settings, stop=stop)
+    if tick.outcome not in {"success", "partial_success"} or tick.collection_id is None:
+        return
+    result = persist_evaluations(
+        engine,
+        max_age_seconds=settings.snapshot_max_age_seconds,
+        limit=500,
+        collection_id=tick.collection_id,
+    )
+    logger.info("MCIS evaluations saved: %d (collection %s)", result["count"], tick.collection_id)
+
+
 def main() -> None:
     settings = get_settings()
     configure_logging(settings.log_level)
@@ -50,7 +65,7 @@ def main() -> None:
     options = collector_job_options(settings.collector_interval_seconds)
     first_run = datetime.now(UTC) + timedelta(seconds=settings.collector_interval_seconds)
     scheduler.add_job(
-        lambda: run_collector_tick(engine, settings, stop=stop),
+        lambda: collect_and_evaluate(engine, settings, stop=stop),
         trigger="interval",
         id=COLLECTOR_JOB_ID,
         next_run_time=first_run,

@@ -26,8 +26,12 @@ def _config(**overrides: object) -> GeckoTerminalConfig:
     return GeckoTerminalConfig(**values)  # type: ignore[arg-type]
 
 
-def test_geckoterminal_settings_are_capped_and_disabled_by_default() -> None:
+def test_geckoterminal_settings_are_capped_and_disabled_by_default(monkeypatch) -> None:
+    for name in Settings.model_fields:
+        if name.startswith("geckoterminal_"):
+            monkeypatch.delenv(name.upper(), raising=False)
     settings = Settings(
+        _env_file=None,
         database_url="postgresql+psycopg://meme:secret@localhost:5433/meme_intel_test",
         env="test",
     )

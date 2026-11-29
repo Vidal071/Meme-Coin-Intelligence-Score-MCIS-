@@ -602,3 +602,24 @@ def _flag(snapshot_id: uuid.UUID, code: str) -> DataQualityFlag:
         severity="info",
         details={"reason": "test"},
     )
+
+
+
+def test_worker_evaluates_only_collections_that_saved_data(monkeypatch, test_settings):
+    from meme_coin_intelligence.worker import scheduler
+    from meme_coin_intelligence.worker.jobs import TickResult
+
+    run_id = uuid.uuid4()
+    calls = []
+    monkeypatch.setattr(scheduler, "persist_evaluations", lambda *a, **kw: (
+        calls.append(kw) or {"count": 1}
+    ))
+    for outcome in ("failed", "skipped", "success", "partial_success"):
+        monkeypatch.setattr(
+            scheduler, "run_collector_tick", lambda *a, status=outcome, **kw: (
+                TickResult(status, run_id)
+            )
+        )
+        scheduler.collect_and_evaluate(None, test_settings, stop=threading.Event())
+
+    assert [call["collection_id"] for call in calls] == [run_id, run_id]
