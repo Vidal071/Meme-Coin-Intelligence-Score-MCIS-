@@ -15,6 +15,7 @@ from meme_coin_intelligence.collectors.source import FetchResult
 from meme_coin_intelligence.core.config import Settings
 from meme_coin_intelligence.db.models import (
     CollectionRun,
+    ExecutionCostCheck,
     MarketCandle,
     Pair,
     RawPayload,
@@ -160,6 +161,52 @@ def test_market_candle_is_append_only_and_keeps_missing_values_null(db: Connecti
         with db.begin_nested():
             db.execute(
                 update(MarketCandle).where(MarketCandle.id == candle_id).values(close=1)
+            )
+
+
+def test_execution_cost_check_is_append_only_and_preserves_manual_inputs(db: Connection) -> None:
+    graph = _seed_snapshot(db)
+    check_id = uuid.uuid4()
+    db.execute(
+        insert(ExecutionCostCheck).values(
+            id=check_id,
+            token_id=graph["token_id"],
+            snapshot_id=graph["snapshot_id"],
+            source="axiom_manual",
+            quote_observed_at=_CAPTURED_AT,
+            checked_at=_CAPTURED_AT,
+            reference_price_usd=Decimal("2"),
+            sol_usd_price=Decimal("100"),
+            buy_size_sol=Decimal("0.05"),
+            buy_quote_tokens=Decimal("2.5"),
+            sell_quote_sol=Decimal("0.0495"),
+            fee_bps_per_side=Decimal("100"),
+            network_cost_sol_per_side=Decimal("0.001"),
+            maximum_allowed_bps=Decimal("500"),
+            buy_price_impact_bps=Decimal("0"),
+            sell_price_impact_bps=Decimal("100"),
+            round_trip_fee_bps=Decimal("200"),
+            round_trip_network_cost_bps=Decimal("400"),
+            estimated_round_trip_cost_bps=Decimal("700"),
+            passed=False,
+        )
+    )
+    row = db.execute(
+        select(
+            ExecutionCostCheck.source,
+            ExecutionCostCheck.estimated_round_trip_cost_bps,
+            ExecutionCostCheck.passed,
+        ).where(ExecutionCostCheck.id == check_id)
+    ).one()
+    assert row.source == "axiom_manual"
+    assert row.estimated_round_trip_cost_bps == Decimal("700")
+    assert row.passed is False
+    with pytest.raises(DBAPIError):
+        with db.begin_nested():
+            db.execute(
+                update(ExecutionCostCheck)
+                .where(ExecutionCostCheck.id == check_id)
+                .values(passed=True)
             )
 
 

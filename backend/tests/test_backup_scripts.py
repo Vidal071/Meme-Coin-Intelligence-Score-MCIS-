@@ -71,4 +71,4 @@ $ErrorActionPreference = 'Stop'
 . '{_LIB}'
 Get-AlembicHead -VersionsDir '{versions}'
 """
-    assert _powershell(command).strip() == "0012_market_candles"
+    assert _powershell(command).strip() == "0013_execution_cost_checks"

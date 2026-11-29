@@ -235,6 +235,51 @@ class MarketCandle(Base):
     normalization_version: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
+class ExecutionCostCheck(Base):
+    """Append-only record of an operator-entered quote cost estimate."""
+
+    __tablename__ = "execution_cost_checks"
+    __table_args__ = (
+        CheckConstraint("source = 'axiom_manual'", name="ck_execution_cost_checks_source"),
+        CheckConstraint("buy_size_sol > 0 AND buy_size_sol <= 0.05",
+                        name="ck_execution_cost_checks_size"),
+        CheckConstraint("reference_price_usd > 0 AND sol_usd_price > 0",
+                        name="ck_execution_cost_checks_prices"),
+        CheckConstraint("buy_quote_tokens > 0 AND sell_quote_sol > 0",
+                        name="ck_execution_cost_checks_quotes"),
+        CheckConstraint("fee_bps_per_side >= 0 AND network_cost_sol_per_side >= 0",
+                        name="ck_execution_cost_checks_costs_nonnegative"),
+        CheckConstraint("maximum_allowed_bps >= 0", name="ck_execution_cost_checks_limit"),
+        Index("ix_execution_cost_checks_snapshot_checked", "snapshot_id", "checked_at"),
+        Index("ix_execution_cost_checks_token_checked", "token_id", "checked_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    token_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("tokens.id", ondelete="RESTRICT"), nullable=False
+    )
+    snapshot_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("token_snapshots.id", ondelete="RESTRICT"), nullable=False
+    )
+    source: Mapped[str] = mapped_column(Text, nullable=False)
+    quote_observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    reference_price_usd: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    sol_usd_price: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    buy_size_sol: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    buy_quote_tokens: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    sell_quote_sol: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    fee_bps_per_side: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    network_cost_sol_per_side: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    maximum_allowed_bps: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    buy_price_impact_bps: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    sell_price_impact_bps: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    round_trip_fee_bps: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    round_trip_network_cost_bps: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    estimated_round_trip_cost_bps: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    passed: Mapped[bool] = mapped_column(Boolean, nullable=False)
+
+
 class TokenSecuritySnapshot(Base):
     """Append-only link from a token and collection run to provider security evidence."""
 
