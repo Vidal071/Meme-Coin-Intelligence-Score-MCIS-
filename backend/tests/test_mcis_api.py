@@ -8,6 +8,7 @@ from tests.solana_keys import address_for
 from tests.test_pair_batch import _seed, _session
 from tests.test_quality import _market
 
+from meme_coin_intelligence.analytics.service import current_rankings
 from meme_coin_intelligence.api.app import create_app
 from meme_coin_intelligence.db.models import (
     CollectionRun,
@@ -299,6 +300,18 @@ def test_admin_evaluation_is_persisted_and_incomplete_data_stays_watch(test_sett
     assert ranked_item["authority_evidence"]["complete"] is False
     assert ranked_item["authority_evidence"].get("mint_authority_revoked") is None
     assert ranked_item["components"]["holders"] is None
+    with _session(test_settings) as session:
+        later = current_rankings(session, now=now + timedelta(seconds=902), limit=500)
+    expired = next(row for row in later if row["token_address"] == token)
+    assert expired["holder_evidence"] is None
+    assert expired["rugcheck_evidence"] is None
+    assert expired["authority_evidence"] is None
+    assert expired["security_input_blockers"]["top10_holder_pct"] == "fresh_holder_scan_missing"
+    assert expired["security_input_blockers"]["rug_indicator_detected"] == (
+        "fresh_risk_report_missing"
+    )
+    assert expired["signal"] == "WATCH"
+    assert expired["score"] is None
     backtest = client.post(
         "/api/v1/mcis/backtest",
         headers={"X-Admin-Key": "test-admin-key"},
