@@ -16,9 +16,11 @@ class HolderDistribution:
     unique_owner_count: int | None
     top10_holder_pct: Decimal | None
     reason: str | None
+    balance: Decimal | None = None
 
     def as_dict(self) -> dict[str, Any]:
         result = asdict(self)
+        del result["balance"]
         result["top10_holder_pct"] = (
             str(self.top10_holder_pct) if self.top10_holder_pct is not None else None
         )
@@ -111,10 +113,12 @@ def aggregate_token_account_pages(
     total_balance = sum(owner_balances.values(), Decimal(0))
     if total_balance <= 0:
         return HolderDistribution(True, len(pages), row_count, len(owner_balances), None,
-                                  "no_positive_balances")
+                                  "no_positive_balances", total_balance)
     top10_balance = sum(sorted(owner_balances.values(), reverse=True)[:10], Decimal(0))
     pct = top10_balance / total_balance * Decimal(100)
-    return HolderDistribution(True, len(pages), row_count, len(owner_balances), pct, None)
+    return HolderDistribution(
+        True, len(pages), row_count, len(owner_balances), pct, None, total_balance
+    )
 
 
 def _incomplete(pages: int, reason: str) -> HolderDistribution:
@@ -141,3 +145,21 @@ def _nonnegative_decimal(value: object) -> Decimal | None:
     except (InvalidOperation, ValueError):
         return None
     return amount if amount.is_finite() and amount >= 0 else None
+
+
+def holder_balance_coverage(
+    raw: HolderDistribution, remaining: HolderDistribution
+) -> dict[str, str] | None:
+    """Measure coverage of verified vault exclusions within one complete scan."""
+    total, unknown = raw.balance, remaining.balance
+    if total is None or unknown is None or total <= 0 or not 0 <= unknown <= total:
+        return None
+    verified = total - unknown
+    verified_pct = verified / total * Decimal(100)
+    return {
+        "observed_balance_base_units": str(total),
+        "verified_vault_balance_base_units": str(verified),
+        "unclassified_balance_base_units": str(unknown),
+        "verified_vault_pct": str(verified_pct),
+        "unclassified_pct": str(Decimal(100) - verified_pct),
+    }

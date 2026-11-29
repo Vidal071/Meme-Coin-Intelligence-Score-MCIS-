@@ -2,7 +2,10 @@
 
 from decimal import Decimal
 
-from meme_coin_intelligence.analytics.holders import aggregate_token_account_pages
+from meme_coin_intelligence.analytics.holders import (
+    aggregate_token_account_pages,
+    holder_balance_coverage,
+)
 from meme_coin_intelligence.collectors.source import FetchResult
 
 
@@ -75,3 +78,13 @@ def test_vault_adjustment_excludes_account_without_excluding_its_owner() -> None
     assert adjusted.complete
     assert adjusted.unique_owner_count == 11
     assert adjusted.top10_holder_pct == Decimal(100) / 110 * 100
+    assert holder_balance_coverage(raw, adjusted) == {
+        "observed_balance_base_units": "1000",
+        "verified_vault_balance_base_units": "890",
+        "unclassified_balance_base_units": "110",
+        "verified_vault_pct": "89.00",
+        "unclassified_pct": "11.00",
+    }
+    assert holder_balance_coverage(raw, raw)["unclassified_pct"] == "100"
+    incomplete = aggregate_token_account_pages([], max_pages=1)
+    assert holder_balance_coverage(incomplete, incomplete) is None

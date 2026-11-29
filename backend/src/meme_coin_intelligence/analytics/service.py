@@ -346,6 +346,7 @@ def _latest_holder_evidence(
             "pumpswap_vault_adjustment": (
                 scan.get("pumpswap_vault_adjustment") if scan["complete"] else None
             ),
+            "balance_coverage": scan.get("balance_coverage") if scan["complete"] else None,
             "scoring_eligible": False,
             "scoring_blocker": (
                 "holder_account_classification_unverified"

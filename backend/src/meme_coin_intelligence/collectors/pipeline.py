@@ -10,7 +10,10 @@ from typing import Any
 
 from meme_coin_intelligence.analytics.authorities import normalize_mint_authorities
 from meme_coin_intelligence.analytics.candles import normalize_minute_candles
-from meme_coin_intelligence.analytics.holders import aggregate_token_account_pages
+from meme_coin_intelligence.analytics.holders import (
+    aggregate_token_account_pages,
+    holder_balance_coverage,
+)
 from meme_coin_intelligence.analytics.pool_vaults import match_pumpswap_vault
 from meme_coin_intelligence.collectors.batching import chunk_addresses
 from meme_coin_intelligence.collectors.geckoterminal import GeckoTerminalClient
@@ -299,6 +302,7 @@ async def collect_observed_profiles(
                     page_results, max_pages=max(1, holder_max_pages)
                 )
                 holder_scan = distribution.as_dict()
+                remaining = distribution
                 pool = pumpswap_pairs.get(address)
                 if distribution.complete and pool and not _requested(should_stop):
                     fetched_pool = await holder_source.fetch_pool_account(pool)
@@ -326,6 +330,7 @@ async def collect_observed_profiles(
                             max_pages=max(1, holder_max_pages),
                             excluded_accounts=frozenset({vault["vault"]}),
                         )
+                        remaining = adjusted
                         holder_scan["pumpswap_vault_adjustment"] = {
                             "excluded_account": vault["vault"],
                             "top10_holder_pct": adjusted.as_dict()["top10_holder_pct"],
@@ -341,6 +346,7 @@ async def collect_observed_profiles(
                                 "holder_raw_payload_id": str(first_raw_payload_id),
                             },
                         )
+                holder_scan["balance_coverage"] = holder_balance_coverage(distribution, remaining)
                 if first_raw_payload_id is not None:
                     store.save_security_evidence(
                         run_id,
