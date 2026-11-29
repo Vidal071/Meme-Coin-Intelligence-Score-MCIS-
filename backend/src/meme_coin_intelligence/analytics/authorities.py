@@ -5,6 +5,35 @@ from typing import Any
 from meme_coin_intelligence.collectors.source import FetchResult
 
 _SUPPORTED_PROGRAMS = {"spl-token", "spl-token-2022"}
+_KNOWN_TOKEN_2022_EXTENSIONS = {
+    "transferFeeConfig",
+    "mintCloseAuthority",
+    "confidentialTransferMint",
+    "defaultAccountState",
+    "nonTransferable",
+    "interestBearingConfig",
+    "permanentDelegate",
+    "transferHook",
+    "confidentialTransferFeeConfig",
+    "metadataPointer",
+    "tokenMetadata",
+    "groupPointer",
+    "tokenGroup",
+    "groupMemberPointer",
+    "tokenGroupMember",
+    "confidentialMintBurn",
+    "scaledUiAmountConfig",
+    "pausableConfig",
+    "permissionedBurnConfig",
+}
+_INFORMATIONAL_EXTENSIONS = {
+    "metadataPointer",
+    "tokenMetadata",
+    "groupPointer",
+    "tokenGroup",
+    "groupMemberPointer",
+    "tokenGroupMember",
+}
 
 
 def normalize_mint_authorities(fetched: FetchResult) -> dict[str, Any]:
@@ -51,6 +80,7 @@ def normalize_mint_authorities(fetched: FetchResult) -> dict[str, Any]:
     owner = account.get("owner")
     if not isinstance(owner, str) or not owner:
         return {**unknown, "slot": slot, "reason": "program_owner_missing"}
+    extensions = _token_2022_extension_evidence(data, info)
     return {
         "complete": True,
         "token_program": data["program"],
@@ -60,6 +90,46 @@ def normalize_mint_authorities(fetched: FetchResult) -> dict[str, Any]:
         "freeze_authority_address": freeze_authority,
         "mint_authority_revoked": mint_authority is None,
         "freeze_authority_revoked": freeze_authority is None,
+        "token_2022_extensions": extensions,
+        "reason": None,
+    }
+
+
+def _token_2022_extension_evidence(data: dict, info: dict) -> dict[str, Any]:
+    if data.get("program") == "spl-token":
+        return {"complete": True, "extensions": [], "review_required": False, "reason": None}
+    # Agave omits this field when its parsed mint extension vector is empty.
+    reported = info.get("extensions", [])
+    if not isinstance(reported, list):
+        return {
+            "complete": False,
+            "extensions": None,
+            "review_required": None,
+            "reason": "parsed_extension_list_missing",
+        }
+    names: set[str] = set()
+    for item in reported:
+        if not isinstance(item, dict):
+            return {
+                "complete": False,
+                "extensions": None,
+                "review_required": None,
+                "reason": "parsed_extension_entry_invalid",
+            }
+        name = item.get("extension")
+        if not isinstance(name, str) or name not in _KNOWN_TOKEN_2022_EXTENSIONS:
+            return {
+                "complete": False,
+                "extensions": None,
+                "review_required": None,
+                "reason": "parsed_extension_unknown_or_invalid",
+            }
+        names.add(name)
+    ordered = sorted(names)
+    return {
+        "complete": True,
+        "extensions": ordered,
+        "review_required": any(name not in _INFORMATIONAL_EXTENSIONS for name in ordered),
         "reason": None,
     }
 

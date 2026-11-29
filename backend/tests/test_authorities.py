@@ -43,6 +43,12 @@ def test_normalize_finalized_legacy_mint_revoked_authorities() -> None:
         "freeze_authority_address": None,
         "mint_authority_revoked": True,
         "freeze_authority_revoked": True,
+        "token_2022_extensions": {
+            "complete": True,
+            "extensions": [],
+            "review_required": False,
+            "reason": None,
+        },
         "reason": None,
     }
 
@@ -73,6 +79,50 @@ def test_normalize_token_2022_active_authorities() -> None:
     assert normalized["complete"] is True
     assert normalized["mint_authority_revoked"] is False
     assert normalized["freeze_authority_revoked"] is False
+    assert normalized["token_2022_extensions"] == {
+        "complete": True,
+        "extensions": [],
+        "review_required": False,
+        "reason": None,
+    }
+
+
+def test_token_2022_extension_evidence_is_separate_and_unknown_is_not_clear() -> None:
+    parsed = {
+        "result": {
+            "value": {
+                "owner": "token-2022-program-id",
+                "data": {
+                    "program": "spl-token-2022",
+                    "parsed": {
+                        "type": "mint",
+                        "info": {
+                            "mintAuthority": None,
+                            "freezeAuthority": None,
+                            "extensions": [
+                                {"extension": "transferFeeConfig", "state": {}},
+                                {"extension": "scaledUiAmountConfig", "state": {}},
+                            ],
+                        },
+                    },
+                },
+            }
+        }
+    }
+    normalized = normalize_mint_authorities(_result(parsed))
+    assert normalized["complete"] is True
+    assert normalized["token_2022_extensions"] == {
+        "complete": True,
+        "extensions": ["scaledUiAmountConfig", "transferFeeConfig"],
+        "review_required": True,
+        "reason": None,
+    }
+    parsed["result"]["value"]["data"]["parsed"]["info"]["extensions"] = [
+        {"extension": "not-a-known-extension", "state": {}}
+    ]
+    unknown = normalize_mint_authorities(_result(parsed))
+    assert unknown["token_2022_extensions"]["complete"] is False
+    assert unknown["token_2022_extensions"]["reason"] == "parsed_extension_unknown_or_invalid"
 
 
 def test_unknown_or_unparsed_account_never_means_authority_revoked() -> None:
