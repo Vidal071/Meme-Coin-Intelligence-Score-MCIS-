@@ -191,6 +191,7 @@ def current_rankings(
                 freeze_authority_revoked=_authority_revoked(
                     mint_authorities, "freeze_authority_revoked"
                 ),
+                token_extensions_reviewed=_token_extensions_reviewed(mint_authorities),
                 entry_confirmed=price_structure.entry_confirmed if price_structure else False,
                 # Holder data is exposed separately until LP/burn/escrow exclusions are defined.
                 price_action_points=price_structure.points if price_structure else None,
@@ -469,6 +470,16 @@ def _authority_revoked(evidence: object, field: str) -> bool | None:
         return None
     value = evidence.get(field)
     return value if isinstance(value, bool) else None
+
+
+def _token_extensions_reviewed(evidence: object) -> bool | None:
+    if not isinstance(evidence, dict):
+        return None
+    extensions = evidence.get("token_2022_extensions")
+    if not isinstance(extensions, dict) or extensions.get("complete") is not True:
+        return None
+    review_required = extensions.get("review_required")
+    return not review_required if isinstance(review_required, bool) else None
 
 
 def _decimal(value: Decimal | None) -> str | None:

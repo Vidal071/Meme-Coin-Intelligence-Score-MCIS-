@@ -25,6 +25,7 @@ class MCISInput:
     liquidity_risk_clear: bool | None = None
     honeypot_detected: bool | None = None
     rug_indicator_detected: bool | None = None
+    token_extensions_reviewed: bool | None = None
     market_fresh: bool = False
     entry_confirmed: bool = False
     execution_costs_ok: bool | None = None
@@ -79,6 +80,10 @@ def evaluate_mcis(item: MCISInput) -> MCISResult:
         missing.append("valid_price_usd")
     if not _security_complete(item):
         missing.append("security_and_holder_data")
+    if item.token_extensions_reviewed is not True:
+        missing.append("token_2022_extension_review")
+        if item.token_extensions_reviewed is False:
+            warnings.append("token_2022_extensions_require_review")
     if missing:
         warnings.append("insufficient_data:" + ",".join(sorted(set(missing))))
 
@@ -197,6 +202,7 @@ def _security_complete(item: MCISInput) -> bool:
         and _security_score(item) is not None
         and item.honeypot_detected is not None
         and item.rug_indicator_detected is not None
+        and item.token_extensions_reviewed is True
     )
 
 

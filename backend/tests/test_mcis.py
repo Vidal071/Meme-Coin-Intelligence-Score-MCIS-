@@ -19,6 +19,7 @@ def _complete(**changes) -> MCISInput:
         liquidity_risk_clear=True,
         honeypot_detected=False,
         rug_indicator_detected=False,
+        token_extensions_reviewed=True,
         market_fresh=True,
         entry_confirmed=True,
         execution_costs_ok=True,
@@ -74,6 +75,21 @@ def test_high_score_without_cost_confirmation_remains_watch() -> None:
     assert result.score == 89
     assert result.decision == "WATCH"
     assert "execution_cost_assessment_missing_or_failed" in result.warnings
+
+
+def test_token_extensions_requiring_review_hold_security_and_signal_at_watch() -> None:
+    result = evaluate_mcis(_complete(token_extensions_reviewed=False))
+    assert result.score is None
+    assert result.decision == "WATCH"
+    assert result.risk_status == "UNKNOWN"
+    assert "token_2022_extensions_require_review" in result.warnings
+
+
+def test_unknown_token_extension_status_never_passes_security() -> None:
+    result = evaluate_mcis(_complete(token_extensions_reviewed=None))
+    assert result.score is None
+    assert result.decision == "WATCH"
+    assert result.risk_status == "UNKNOWN"
 
 
 def test_zero_previous_volume_is_unknown_not_division_by_zero() -> None:
