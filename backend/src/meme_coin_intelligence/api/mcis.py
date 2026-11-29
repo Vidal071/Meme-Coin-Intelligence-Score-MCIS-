@@ -15,6 +15,7 @@ from meme_coin_intelligence.analytics.backtest import (
     BacktestObservation,
     run_backtest,
 )
+from meme_coin_intelligence.analytics.execution_costs import estimate_round_trip_cost
 from meme_coin_intelligence.analytics.service import current_rankings
 from meme_coin_intelligence.api.operations import admin_authorized
 from meme_coin_intelligence.db.models import (
@@ -34,6 +35,17 @@ class BacktestRequest(BaseModel):
     max_exit_delay_minutes: int = Field(default=5, ge=0, le=1440)
     fee_bps_per_side: Decimal = Field(ge=0, le=10000)
     slippage_bps_per_side: Decimal = Field(ge=0, lt=10000)
+
+
+class ExecutionCostRequest(BaseModel):
+    reference_price_usd: Decimal = Field(gt=0)
+    sol_usd_price: Decimal = Field(gt=0)
+    buy_size_sol: Decimal = Field(gt=0, le=Decimal("0.05"))
+    buy_quote_tokens: Decimal = Field(gt=0)
+    sell_quote_sol: Decimal = Field(gt=0)
+    fee_bps_per_side: Decimal = Field(ge=0, le=10000)
+    network_cost_sol_per_side: Decimal = Field(ge=0, le=Decimal("0.05"))
+    maximum_allowed_bps: Decimal = Field(ge=0, le=10000)
 
 
 @router.get("/rankings")
@@ -232,4 +244,24 @@ def run_mcis_backtest(
             }
             for trade in result.trades
         ],
+    }
+
+
+@router.post("/execution-cost-check")
+def check_execution_cost(
+    payload: ExecutionCostRequest,
+    request: Request,
+    x_admin_key: Annotated[str | None, Header()] = None,
+) -> dict:
+    """Estimate manual Axiom quote friction; this never sends or authorizes a trade."""
+    if not admin_authorized(request.app.state.settings.admin_api_key, x_admin_key):
+        raise HTTPException(status_code=401, detail="unauthorized")
+    estimate = estimate_round_trip_cost(**payload.model_dump())
+    return {
+        **estimate.as_dict(),
+        "quote_source": "manual_operator_input",
+        "note": (
+            "Informational estimate only. Passing the supplied limit does not produce a BUY "
+            "signal or authorize a paper/live trade."
+        ),
     }
