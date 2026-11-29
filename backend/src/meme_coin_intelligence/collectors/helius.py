@@ -114,21 +114,29 @@ class HeliusClient:
 
     async def fetch_mint_account(self, mint: str) -> FetchResult:
         """Read a mint account using Solana RPC's parsed representation."""
+        return await self._fetch_account(mint, encoding="jsonParsed", address_field="mint")
+
+    async def fetch_pool_account(self, address: str) -> FetchResult:
+        return await self._fetch_account(address, encoding="base64", address_field="pool")
+
+    async def _fetch_account(
+        self, address: str, *, encoding: str, address_field: str
+    ) -> FetchResult:
         if not self._config.api_key:
-            raise RuntimeError("HELIUS_API_KEY is required for mint account reads")
-        if not mint.strip():
-            raise ValueError("mint must not be blank")
+            raise RuntimeError("HELIUS_API_KEY is required for account reads")
+        if not address.strip():
+            raise ValueError("account address must not be blank")
         params = {
             "method": "getAccountInfo",
-            "mint": mint,
-            "encoding": "jsonParsed",
+            address_field: address,
+            "encoding": encoding,
             "commitment": "finalized",
         }
         payload = {
             "jsonrpc": "2.0",
             "id": "mcis-mint-authority",
             "method": "getAccountInfo",
-            "params": [mint, {"encoding": "jsonParsed", "commitment": "finalized"}],
+            "params": [address, {"encoding": encoding, "commitment": "finalized"}],
         }
         try:
             async for attempt in AsyncRetrying(

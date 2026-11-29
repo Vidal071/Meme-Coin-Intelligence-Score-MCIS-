@@ -11,6 +11,7 @@ from typing import Any
 from meme_coin_intelligence.analytics.authorities import normalize_mint_authorities
 from meme_coin_intelligence.analytics.candles import normalize_minute_candles
 from meme_coin_intelligence.analytics.holders import aggregate_token_account_pages
+from meme_coin_intelligence.analytics.pool_vaults import match_pumpswap_vault
 from meme_coin_intelligence.collectors.batching import chunk_addresses
 from meme_coin_intelligence.collectors.geckoterminal import GeckoTerminalClient
 from meme_coin_intelligence.collectors.helius import HeliusClient
@@ -133,6 +134,7 @@ async def collect_observed_profiles(
         succeeded = 0
         failed = 0
         selected_pairs: dict[str, str] = {}
+        pumpswap_pairs: dict[str, str] = {}
         processed = 0
         shutdown = False
         for batch in chunk_addresses(kept, batch_size):
@@ -174,6 +176,11 @@ async def collect_observed_profiles(
                 primary_v2 = resolve_primary_v2(address, normalized)
                 if primary_v2.status == "selected" and primary_v2.pair_address:
                     selected_pairs[address] = primary_v2.pair_address
+                    if any(
+                        item.pair_address == primary_v2.pair_address and item.dex_id == "pumpswap"
+                        for item in observations
+                    ):
+                        pumpswap_pairs[address] = primary_v2.pair_address
                 if saved:
                     store.record_primary_decision(run_id, saved, primary_v2)
                     store.record_primary_decision(
@@ -300,6 +307,39 @@ async def collect_observed_profiles(
                         provider=HELIUS_SOURCE,
                         normalized_evidence={"holder_scan": distribution.as_dict()},
                     )
+                pool = pumpswap_pairs.get(address)
+                if distribution.complete and pool and not _requested(should_stop):
+                    fetched_pool = await holder_source.fetch_pool_account(pool)
+                    pool_raw = store.save_response(
+                        run_id, fetched_pool, now(), source=HELIUS_SOURCE
+                    )
+                    accounts = [
+                        account
+                        for page in page_results
+                        for account in page.parsed["result"]["token_accounts"]
+                    ]
+                    vault = match_pumpswap_vault(
+                        fetched_pool.parsed
+                        if fetched_pool.http_status == 200
+                        and fetched_pool.parse_error is None
+                        and fetched_pool.transport_error is None
+                        else None,
+                        pool=pool,
+                        mint=address,
+                        accounts=accounts,
+                    )
+                    if vault is not None:
+                        store.save_security_evidence(
+                            run_id,
+                            address,
+                            pool_raw.raw_payload_id,
+                            now(),
+                            provider="pumpswap_vault",
+                            normalized_evidence={
+                                "pool_vault": vault,
+                                "holder_raw_payload_id": str(first_raw_payload_id),
+                            },
+                        )
                 if distribution.complete:
                     holder_succeeded += 1
                 elif not provider_failed:
