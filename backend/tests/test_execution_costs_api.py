@@ -7,6 +7,7 @@ from tests.solana_keys import address_for
 from tests.test_pair_batch import _seed, _session
 from tests.test_quality import _market
 
+from meme_coin_intelligence.analytics.service import current_rankings
 from meme_coin_intelligence.api.app import create_app
 from meme_coin_intelligence.db.models import ExecutionCostCheck, TokenSnapshot
 from meme_coin_intelligence.services.pair_batch import record_pair_batch
@@ -69,3 +70,9 @@ def test_execution_cost_check_requires_admin_and_returns_manual_estimate(test_se
     item = next(row for row in ranking.json()["items"] if row["snapshot_id"] == str(snapshot_id))
     assert item["execution_cost_evidence"]["passed"] is True
     assert item["execution_cost_evidence"]["estimated_round_trip_cost_bps"] == "300.00"
+    assert item["signal"] == "WATCH"
+    with _session(test_settings) as session:
+        later = current_rankings(session, now=now + timedelta(seconds=61), limit=500)
+    expired_item = next(row for row in later if row["snapshot_id"] == str(snapshot_id))
+    assert expired_item["execution_cost_evidence"] is None
+    assert expired_item["signal"] == "WATCH"
