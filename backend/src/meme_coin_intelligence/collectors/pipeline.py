@@ -298,15 +298,7 @@ async def collect_observed_profiles(
                 distribution = aggregate_token_account_pages(
                     page_results, max_pages=max(1, holder_max_pages)
                 )
-                if first_raw_payload_id is not None:
-                    store.save_security_evidence(
-                        run_id,
-                        address,
-                        first_raw_payload_id,
-                        now(),
-                        provider=HELIUS_SOURCE,
-                        normalized_evidence={"holder_scan": distribution.as_dict()},
-                    )
+                holder_scan = distribution.as_dict()
                 pool = pumpswap_pairs.get(address)
                 if distribution.complete and pool and not _requested(should_stop):
                     fetched_pool = await holder_source.fetch_pool_account(pool)
@@ -329,6 +321,15 @@ async def collect_observed_profiles(
                         accounts=accounts,
                     )
                     if vault is not None:
+                        adjusted = aggregate_token_account_pages(
+                            page_results,
+                            max_pages=max(1, holder_max_pages),
+                            excluded_accounts=frozenset({vault["vault"]}),
+                        )
+                        holder_scan["pumpswap_vault_adjustment"] = {
+                            "excluded_account": vault["vault"],
+                            "top10_holder_pct": adjusted.as_dict()["top10_holder_pct"],
+                        }
                         store.save_security_evidence(
                             run_id,
                             address,
@@ -340,6 +341,15 @@ async def collect_observed_profiles(
                                 "holder_raw_payload_id": str(first_raw_payload_id),
                             },
                         )
+                if first_raw_payload_id is not None:
+                    store.save_security_evidence(
+                        run_id,
+                        address,
+                        first_raw_payload_id,
+                        now(),
+                        provider=HELIUS_SOURCE,
+                        normalized_evidence={"holder_scan": holder_scan},
+                    )
                 if distribution.complete:
                     holder_succeeded += 1
                 elif not provider_failed:

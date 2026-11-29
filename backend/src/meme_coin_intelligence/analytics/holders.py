@@ -29,7 +29,7 @@ class HolderDistribution:
 
 
 def aggregate_token_account_pages(
-    pages: list[FetchResult], *, max_pages: int
+    pages: list[FetchResult], *, max_pages: int, excluded_accounts: frozenset[str] = frozenset()
 ) -> HolderDistribution:
     """Aggregate token accounts by owner; concentration is NULL until scan is complete.
 
@@ -95,7 +95,7 @@ def aggregate_token_account_pages(
                 return _incomplete(len(pages), "duplicate_account")
             seen_accounts.add(address)
             row_count += 1
-            if amount > 0:
+            if amount > 0 and address not in excluded_accounts:
                 owner_balances[owner] = owner_balances.get(owner, Decimal(0)) + amount
 
     assert expected_total is not None and page_size is not None

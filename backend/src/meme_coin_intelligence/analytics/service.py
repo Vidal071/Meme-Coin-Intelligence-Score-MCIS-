@@ -343,6 +343,9 @@ def _latest_holder_evidence(
             "account_count": _nonnegative_int(scan.get("account_count")),
             "unique_owner_count": _nonnegative_int(scan.get("unique_owner_count")),
             "top10_holder_pct": percentage,
+            "pumpswap_vault_adjustment": (
+                scan.get("pumpswap_vault_adjustment") if scan["complete"] else None
+            ),
             "scoring_eligible": False,
             "scoring_blocker": (
                 "holder_account_classification_unverified"

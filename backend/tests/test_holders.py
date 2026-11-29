@@ -57,3 +57,21 @@ def test_page_metadata_must_be_complete_and_stable() -> None:
     result = aggregate_token_account_pages([first, changed], max_pages=2)
     assert not result.complete
     assert result.reason == "total_changed_during_scan"
+
+
+
+def test_vault_adjustment_excludes_account_without_excluding_its_owner() -> None:
+    accounts = [
+        {"address": f"account-{i}", "owner": f"owner-{i}", "amount": 10}
+        for i in range(11)
+    ]
+    accounts.append({"address": "vault", "owner": "owner-0", "amount": 890})
+    pages = [_page(1, len(accounts), accounts, limit=len(accounts))]
+    raw = aggregate_token_account_pages(pages, max_pages=1)
+    adjusted = aggregate_token_account_pages(
+        pages, max_pages=1, excluded_accounts=frozenset({"vault"})
+    )
+    assert raw.top10_holder_pct == Decimal(99)
+    assert adjusted.complete
+    assert adjusted.unique_owner_count == 11
+    assert adjusted.top10_holder_pct == Decimal(100) / 110 * 100
