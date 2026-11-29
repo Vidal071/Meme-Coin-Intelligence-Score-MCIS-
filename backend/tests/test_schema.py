@@ -259,7 +259,6 @@ def test_collection_store_links_raw_rugcheck_payload_to_token_evidence(db: Conne
     run_id = uuid.uuid4()
     _insert_run(db, run_id, "started")
     token_address = f"mint-{uuid.uuid4().hex}"
-    token_id = _insert_token(db, token_address)
     from sqlalchemy.orm import Session
 
     store = SqlCollectionStore(Session(bind=db))
@@ -279,6 +278,7 @@ def test_collection_store_links_raw_rugcheck_payload_to_token_evidence(db: Conne
     assert not store.save_security_evidence(
         run_id, token_address, saved.raw_payload_id, _CAPTURED_AT, provider="rugcheck"
     )
+    token_id = db.execute(select(Token.id).where(Token.address == token_address)).scalar_one()
     source = db.execute(select(RawPayload.source).where(RawPayload.id == saved.raw_payload_id))
     assert source.scalar_one() == "rugcheck"
     evidence = db.execute(

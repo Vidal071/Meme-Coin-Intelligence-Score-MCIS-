@@ -194,11 +194,7 @@ class SqlCollectionStore:
         normalization_version: int = 1,
     ) -> bool:
         """Insert an immutable evidence link; unknown normalized values remain NULL."""
-        token_id = self._session.execute(
-            select(Token.id).where(Token.chain == "solana", Token.address == token_address)
-        ).scalar_one_or_none()
-        if token_id is None:
-            raise LookupError("security evidence token does not exist")
+        token_id = self._token("solana", token_address)
         inserted = self._session.execute(
             pg_insert(TokenSecuritySnapshot)
             .values(
