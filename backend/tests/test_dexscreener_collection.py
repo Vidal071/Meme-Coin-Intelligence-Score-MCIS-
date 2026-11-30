@@ -239,12 +239,14 @@ async def test_collection_rerun_does_not_duplicate_rows(test_settings: Settings)
         assert _count(session, Token) - tokens_before == 2
         assert _count(session, TokenSnapshot) - snapshots_before == 1
         stored = session.execute(
-            select(TokenSnapshot.price, TokenSnapshot.liquidity).where(
+            select(TokenSnapshot.price, TokenSnapshot.liquidity, TokenSnapshot.available_at,
+                   TokenSnapshot.captured_at).where(
                 TokenSnapshot.collection_id == collection_id
             )
         ).one()
         assert stored.price == -1 or str(stored.price) == "-1"
         assert stored.liquidity is None
+        assert stored.available_at == stored.captured_at
         traced = session.execute(
             select(RawPayload.endpoint, RawPayload.http_status, RawPayload.payload_hash)
             .join(TokenSnapshot, TokenSnapshot.raw_payload_id == RawPayload.id)

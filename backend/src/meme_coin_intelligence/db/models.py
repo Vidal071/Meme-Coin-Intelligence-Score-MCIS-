@@ -161,6 +161,7 @@ class TokenSnapshot(Base):
         Index("ix_token_snapshots_token_captured", "token_id", "captured_at"),
         Index("ix_token_snapshots_pair_captured", "pair_id", "captured_at"),
         Index("ix_token_snapshots_captured_at", "captured_at"),
+        Index("ix_token_snapshots_available_at", "available_at"),
         Index("ix_token_snapshots_collection_id", "collection_id"),
         Index("ix_token_snapshots_raw_payload_id", "raw_payload_id"),
     )
@@ -178,6 +179,8 @@ class TokenSnapshot(Base):
         nullable=False,
     )
     captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # NULL for historical rows; no trustworthy availability time was recorded.
+    available_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     source_timestamp: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

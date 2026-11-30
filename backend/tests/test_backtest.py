@@ -8,7 +8,7 @@ from meme_coin_intelligence.analytics.backtest import (
     BacktestObservation,
     run_backtest,
 )
-from meme_coin_intelligence.api.mcis import BacktestRequest
+from meme_coin_intelligence.api.mcis import BacktestRequest, backtest_safe_decision
 
 
 def test_backtest_uses_only_future_horizon_fill_and_explicit_costs() -> None:
@@ -37,6 +37,8 @@ def test_backtest_skips_buy_without_a_horizon_exit() -> None:
     )
     assert result.trades == ()
     assert result.skipped == 1
+    assert result.skipped_missing_exit == 1
+    assert result.skipped_invalid_entry == 0
 
 
 def test_backtest_skips_exit_after_allowed_delay() -> None:
@@ -105,3 +107,50 @@ def test_backtest_does_not_exit_on_a_different_pair() -> None:
 def test_backtest_requires_explicit_positive_sol_price() -> None:
     with pytest.raises(ValueError):
         run_backtest([], BacktestConfig(sol_usd_price=Decimal(0)))
+
+
+def test_backtest_reports_missing_entries_and_realized_drawdown() -> None:
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    rows = [
+        BacktestObservation("a", start, None, "BUY", "pool-a"),
+        BacktestObservation("b", start + timedelta(minutes=1), Decimal("1"), "BUY", "pool-b"),
+        BacktestObservation("c", start + timedelta(minutes=2), Decimal("1"), "BUY", "pool-c"),
+        BacktestObservation("b", start + timedelta(minutes=16), Decimal("0.5"), "WATCH", "pool-b"),
+        BacktestObservation("d", start + timedelta(minutes=17), Decimal("1"), "BUY", "pool-d"),
+    ]
+    result = run_backtest(
+        rows,
+        BacktestConfig(
+            sol_usd_price=Decimal("200"),
+            fee_bps_per_side=Decimal(0),
+            slippage_bps_per_side=Decimal(0),
+        ),
+    )
+    assert len(result.trades) == 1
+    assert result.max_realized_drawdown_pct == Decimal("50")
+    assert result.skipped == 2
+    assert result.skipped_invalid_entry == 1
+    assert result.skipped_missing_exit == 1
+    assert result.ignored_while_open == 1
+    assert result.skipped_no_capital == 0
+    assert result.skipped == (
+        result.skipped_invalid_entry + result.skipped_missing_exit + result.skipped_no_capital
+    )
+
+
+@pytest.mark.parametrize("risk,quality,security,score", [
+    ("UNKNOWN", "COMPLETE", 20, 90),
+    ("PASS", "INCOMPLETE", 20, 90),
+    ("PASS", "COMPLETE", None, 90),
+    ("PASS", "COMPLETE", 15, 90),
+    ("PASS", "COMPLETE", 20, None),
+    ("PASS", "COMPLETE", 20, 80),
+])
+def test_historical_buy_with_missing_or_unsafe_evidence_becomes_watch(
+    risk: str, quality: str, security: int | None, score: int | None
+) -> None:
+    assert backtest_safe_decision("BUY", risk, quality, score, {"security": security}) == "WATCH"
+
+
+def test_only_complete_safe_historical_buy_is_eligible() -> None:
+    assert backtest_safe_decision("BUY", "PASS", "COMPLETE", 89, {"security": 20}) == "BUY"

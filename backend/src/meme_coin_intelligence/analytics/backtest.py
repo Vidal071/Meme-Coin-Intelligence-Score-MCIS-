@@ -47,6 +47,11 @@ class BacktestResult:
     net_pnl_usd: Decimal
     return_pct: Decimal
     win_rate_pct: Decimal
+    skipped_invalid_entry: int
+    skipped_missing_exit: int
+    skipped_no_capital: int
+    ignored_while_open: int
+    max_realized_drawdown_pct: Decimal
 
 
 def run_backtest(observations: list[BacktestObservation], config: BacktestConfig) -> BacktestResult:
@@ -70,19 +75,28 @@ def run_backtest(observations: list[BacktestObservation], config: BacktestConfig
     slip_rate = config.slippage_bps_per_side / Decimal(10000)
     trades: list[BacktestTrade] = []
     skipped = 0
+    skipped_invalid_entry = 0
+    skipped_missing_exit = 0
+    skipped_no_capital = 0
+    ignored_while_open = 0
     cash = initial
+    peak_cash = initial
+    max_drawdown = Decimal(0)
     available_at: datetime | None = None
     for index, entry in enumerate(ordered):
         if entry.signal != "BUY":
             continue
         if available_at is not None and entry.captured_at < available_at:
+            ignored_while_open += 1
             continue
         if entry.price_usd is None or entry.price_usd <= 0:
             skipped += 1
+            skipped_invalid_entry += 1
             continue
         notional = min(target_notional, cash / (Decimal(1) + fee_rate))
         if notional <= 0:
             skipped += 1
+            skipped_no_capital += 1
             continue
         target = entry.captured_at + config.horizon
         exit_row = next(
@@ -100,6 +114,7 @@ def run_backtest(observations: list[BacktestObservation], config: BacktestConfig
         )
         if exit_row is None:
             skipped += 1
+            skipped_missing_exit += 1
             continue
         buy_fill = entry.price_usd * (Decimal(1) + slip_rate)
         sell_fill = exit_row.price_usd * (Decimal(1) - slip_rate)
@@ -124,6 +139,8 @@ def run_backtest(observations: list[BacktestObservation], config: BacktestConfig
             )
         )
         cash += net
+        peak_cash = max(peak_cash, cash)
+        max_drawdown = max(max_drawdown, (peak_cash - cash) / peak_cash * 100)
         available_at = exit_row.captured_at
     pnl = sum((trade.net_pnl_usd for trade in trades), Decimal(0))
     wins = sum(trade.net_pnl_usd > 0 for trade in trades)
@@ -134,4 +151,9 @@ def run_backtest(observations: list[BacktestObservation], config: BacktestConfig
         pnl,
         (cash - initial) / initial * 100 if initial else Decimal(0),
         Decimal(wins) / Decimal(len(trades)) * 100 if trades else Decimal(0),
+        skipped_invalid_entry,
+        skipped_missing_exit,
+        skipped_no_capital,
+        ignored_while_open,
+        max_drawdown,
     )

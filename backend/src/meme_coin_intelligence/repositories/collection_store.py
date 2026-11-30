@@ -236,6 +236,7 @@ class SqlCollectionStore:
                 pair_id=pair_id,
                 collection_id=collection_id,
                 captured_at=captured_at,
+                available_at=captured_at,
                 source_timestamp=None,
                 raw_payload_id=raw_payload_id,
                 normalization_version=NORMALIZATION_VERSION,
