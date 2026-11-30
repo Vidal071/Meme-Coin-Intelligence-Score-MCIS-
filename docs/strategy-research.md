@@ -56,7 +56,8 @@ This command sets its transaction to read only. It exports only selected
 primary Solana pairs. Security `true` requires a complete persisted MCIS v2
 evaluation with `PASS` risk for that same snapshot; quote `true` requires a
 passing manual cost check for that snapshot. Both must be recorded within 60
-seconds of market availability. Missing evidence remains blank. The manual
+seconds of market availability and the quote must be for exactly 0.05 SOL.
+Missing evidence remains blank. The manual
 quote assumption must still be calibrated against observed Axiom fills.
 
 From `backend/` with package and dependencies installed:
