@@ -177,7 +177,9 @@ def run_mcis_backtest(
     for address, pair_address, captured_at, price in market_rows:
         grouped_market.setdefault((address, pair_address), []).append((captured_at, price))
     grouped_evaluations: dict[tuple[str, str], list[tuple]] = {}
-    for address, pair_address, evaluated_at, decision, risk, quality, score, components in evaluations:
+    for (
+        address, pair_address, evaluated_at, decision, risk, quality, score, components
+    ) in evaluations:
         safe_decision = backtest_safe_decision(decision, risk, quality, score, components)
         grouped_evaluations.setdefault((address, pair_address), []).append(
             (evaluated_at, safe_decision)
