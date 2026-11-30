@@ -1,0 +1,72 @@
+# Strategy research protocol (Solana, 0.05 SOL)
+
+Status: **untested on real MCIS observations**. The repository has no historical
+export or connected research database in this environment. Passing unit tests
+proves the evaluation logic, not profitability.
+
+## Frozen hypothesis, version 1
+
+Research a momentum continuation after two observations at most five minutes
+apart. Three fixed variants require 1–3% price gain, 1.2–1.5× change in the
+five-minute volume snapshot, at least 60–65% buys among at least 10 trades,
+and $10k–$30k liquidity. Gains above 15% between observations are excluded.
+The exact variants are frozen in `research/strategy_search.py`. Do not tune
+them on the holdout. These are research candidates, not production BUY signals.
+
+Only rows with `security_pass=true` and `execution_cost_pass=true` at the
+**decision observation** can signal. Blank means unknown and prevents entry.
+Populate those fields from evidence recorded before the decision, never from a
+later evaluation. Keep rejected, delisted, and tokens with missing exits in the
+dataset. Source collection must include an independent new-pair feed; latest
+token profiles alone introduce promotion and survival selection bias.
+
+## Input and reproducibility
+
+CSV header:
+
+```csv
+token_address,pair_address,observed_at,price_usd,liquidity_usd,volume_5m_usd,buys_5m,sells_5m,security_pass,execution_cost_pass
+```
+
+Times must be ISO 8601 with a timezone. Use append-only, timestamped provider
+observations and include observation availability time, not just candle open
+time. Missing numeric fields are blank, not zero. Record source identifiers,
+capture window, raw-data hash, and the evidence used for each safety/quote
+flag with the export. Do not manually mark unknown flags `true` to obtain trades.
+
+From `backend/` with package and dependencies installed:
+
+```bash
+PYTHONPATH=src python ../scripts/strategy_search.py observations.csv \
+  --sol-usd-price 200 --fee-bps 100 --slippage-bps 100
+```
+
+The earlier 70% of distinct timestamps selects one candidate only when there
+are at least 30 closed training trades. The later 30% is a holdout and is not
+used to choose thresholds. At least 30 closed holdout trades are required to
+even label the result `research_only`; 30 is a minimum data gate, not proof of
+an edge. The simulation enters on a subsequent snapshot within five minutes,
+exits on a same-pair observation 15–20 minutes after entry, allows one open
+position, and deducts fee/slippage on both sides. Results include missing
+exits, a full-position-loss stress bound for those exits, loss of the top three
+trades, and 50 bps extra fee **and** slippage on each side. The loss bound is
+a scenario, not an observed fill. Intratrade drawdown, MEV, market impact,
+priority/network fees, and changing SOL/USD are still unmodeled.
+
+## Decision gate
+
+Do not promote a candidate based on training PnL or win rate. Require a frozen
+holdout with adequate sample across multiple market conditions, positive net
+outcome after calibrated Axiom execution costs, positive outcome after removing
+the three best trades, tolerable missing-exit stress, and follow-up forward
+paper trades with observed quotes. A positive holdout is still provisional.
+
+Primary research on Solana meme-coin manipulation and the fragility of small
+paper-trade samples motivates these checks:
+
+- https://arxiv.org/abs/2507.01963
+- https://arxiv.org/abs/2608.20271
+- https://arxiv.org/abs/2606.08232
+
+The published 190 paper trades belong to another system and do not establish
+MCIS returns or permit reconstructing its entry filters from anonymized data.
