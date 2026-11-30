@@ -210,6 +210,12 @@ def _metrics(result: BacktestResult, config: BacktestConfig) -> dict:
     missing_exit_stress_usd = result.skipped_missing_exit * (
         config.position_size_sol * config.sol_usd_price
     )
+    fee = config.fee_bps_per_side / Decimal(10000)
+    slip = config.slippage_bps_per_side / Decimal(10000)
+    break_even_pct = (
+        (Decimal(1) + fee) * (Decimal(1) + slip)
+        / ((Decimal(1) - fee) * (Decimal(1) - slip)) - Decimal(1)
+    ) * Decimal(100)
     return {
         "trades": len(result.trades),
         "skipped": result.skipped,
@@ -218,4 +224,5 @@ def _metrics(result: BacktestResult, config: BacktestConfig) -> dict:
         "net_pnl_without_top_3_usd": str(result.net_pnl_usd - sum(ordered_winners[:3], Decimal(0))),
         "missing_exit_full_loss_stress_usd": str(result.net_pnl_usd - missing_exit_stress_usd),
         "max_realized_drawdown_pct": str(result.max_realized_drawdown_pct),
+        "gross_price_move_to_break_even_pct": str(break_even_pct),
     }
