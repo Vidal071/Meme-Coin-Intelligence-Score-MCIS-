@@ -216,6 +216,10 @@ def _hard_risk_reasons(item: MCISInput) -> list[str]:
         reasons.append("mint_authority_active")
     if item.freeze_authority_revoked is False:
         reasons.append("freeze_authority_active")
+    if item.holder_risk_clear is False:
+        reasons.append("holder_risk_not_clear")
+    if item.liquidity_risk_clear is False:
+        reasons.append("liquidity_risk_not_clear")
     if (
         item.market_fresh
         and item.liquidity_usd is not None
