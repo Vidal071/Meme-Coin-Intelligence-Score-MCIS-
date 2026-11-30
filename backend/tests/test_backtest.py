@@ -8,7 +8,7 @@ from meme_coin_intelligence.analytics.backtest import (
     BacktestObservation,
     run_backtest,
 )
-from meme_coin_intelligence.api.mcis import BacktestRequest
+from meme_coin_intelligence.api.mcis import BacktestRequest, backtest_safe_decision
 
 
 def test_backtest_uses_only_future_horizon_fill_and_explicit_costs() -> None:
@@ -136,3 +136,21 @@ def test_backtest_reports_missing_entries_and_realized_drawdown() -> None:
     assert result.skipped == (
         result.skipped_invalid_entry + result.skipped_missing_exit + result.skipped_no_capital
     )
+
+
+@pytest.mark.parametrize("risk,quality,security,score", [
+    ("UNKNOWN", "COMPLETE", 20, 90),
+    ("PASS", "INCOMPLETE", 20, 90),
+    ("PASS", "COMPLETE", None, 90),
+    ("PASS", "COMPLETE", 15, 90),
+    ("PASS", "COMPLETE", 20, None),
+    ("PASS", "COMPLETE", 20, 80),
+])
+def test_historical_buy_with_missing_or_unsafe_evidence_becomes_watch(
+    risk: str, quality: str, security: int | None, score: int | None
+) -> None:
+    assert backtest_safe_decision("BUY", risk, quality, score, {"security": security}) == "WATCH"
+
+
+def test_only_complete_safe_historical_buy_is_eligible() -> None:
+    assert backtest_safe_decision("BUY", "PASS", "COMPLETE", 89, {"security": 20}) == "BUY"
