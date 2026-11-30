@@ -105,6 +105,8 @@ def test_walk_forward_reports_selected_holdout_and_cost_stress() -> None:
     assert Decimal(result["test_plus_50bps_each_side"]["net_pnl_usd"]) < Decimal(
         result["test"]["net_pnl_usd"]
     )
+    assert Decimal(result["test"]["gross_price_move_to_break_even_pct"]) > 4
+    assert Decimal(result["test_plus_50bps_each_side"]["gross_price_move_to_break_even_pct"]) > 6
 
 
 def test_timestamps_must_be_timezoned() -> None:
