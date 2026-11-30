@@ -1,5 +1,7 @@
 from decimal import Decimal
 
+import pytest
+
 from meme_coin_intelligence.analytics.mcis import MCISInput, evaluate_mcis
 from meme_coin_intelligence.analytics.ranking import RankedEvaluation, rank_evaluations
 
@@ -63,6 +65,22 @@ def test_hard_risk_and_minimum_liquidity_reject() -> None:
     assert evaluate_mcis(_complete(mint_authority_revoked=False)).decision == "REJECT"
     assert evaluate_mcis(_complete(freeze_authority_revoked=False)).decision == "REJECT"
 
+
+@pytest.mark.parametrize("field", [
+    "mint_authority_revoked", "freeze_authority_revoked",
+    "holder_risk_clear", "liquidity_risk_clear", "top10_holder_pct",
+])
+def test_unknown_authority_lp_or_holder_never_buys(field: str) -> None:
+    result = evaluate_mcis(_complete(**{field: None}))
+    assert result.decision == "WATCH"
+    assert result.risk_status == "UNKNOWN"
+
+
+@pytest.mark.parametrize("field", ["holder_risk_clear", "liquidity_risk_clear"])
+def test_confirmed_holder_or_lp_risk_rejects(field: str) -> None:
+    result = evaluate_mcis(_complete(**{field: False}))
+    assert result.decision == "REJECT"
+    assert result.risk_status == "REJECT"
 
 def test_stale_low_liquidity_is_unknown_not_current_hard_rejection() -> None:
     result = evaluate_mcis(_complete(liquidity_usd=Decimal("4999"), market_fresh=False))
