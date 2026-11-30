@@ -28,6 +28,7 @@ class ResearchRow:
     sells_5m: int | None
     security_pass: bool | None
     execution_cost_pass: bool | None
+    decision_ready_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -67,6 +68,10 @@ def build_observations(rows: list[ResearchRow], candidate: Candidate) -> list[Ba
     for row in rows:
         if row.observed_at.tzinfo is None or row.observed_at.utcoffset() is None:
             raise ValueError("observed_at must include a timezone")
+        if row.decision_ready_at is not None and (
+            row.decision_ready_at.tzinfo is None or row.decision_ready_at.utcoffset() is None
+        ):
+            raise ValueError("decision_ready_at must include a timezone")
         by_pair[row.token_address, row.pair_address].append(row)
     output: list[BacktestObservation] = []
     for (token, pair), series in by_pair.items():
@@ -91,9 +96,10 @@ def build_observations(rows: list[ResearchRow], candidate: Candidate) -> list[Ba
                 (
                     row
                     for row in series
-                    if current.observed_at
+                    if current.decision_ready_at
                     < row.observed_at
-                    <= current.observed_at + timedelta(minutes=5)
+                    <= current.decision_ready_at + timedelta(minutes=5)
+                    and row.observed_at <= current.observed_at + timedelta(minutes=5)
                 ),
                 None,
             )
@@ -116,6 +122,12 @@ def build_observations(rows: list[ResearchRow], candidate: Candidate) -> list[Ba
 
 def _qualifies(previous: ResearchRow, current: ResearchRow, candidate: Candidate) -> bool:
     if current.security_pass is not True or current.execution_cost_pass is not True:
+        return False
+    if current.decision_ready_at is None or not (
+        current.observed_at
+        <= current.decision_ready_at
+        <= current.observed_at + timedelta(seconds=60)
+    ):
         return False
     prices = (previous.price_usd, current.price_usd)
     volumes = (previous.volume_5m_usd, current.volume_5m_usd)
@@ -151,7 +163,12 @@ def walk_forward(rows: list[ResearchRow], config: BacktestConfig) -> dict:
     if len(times) < 10:
         raise ValueError("at least 10 distinct observation times are required")
     split = times[int(len(times) * 0.7)]
-    train = [row for row in rows if row.observed_at < split]
+    train = [
+        row
+        for row in rows
+        if row.observed_at < split
+        and (row.decision_ready_at is None or row.decision_ready_at < split)
+    ]
     test = [row for row in rows if row.observed_at >= split]
     training = [
         (candidate, evaluate_candidate(train, candidate, config)) for candidate in CANDIDATES

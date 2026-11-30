@@ -56,6 +56,8 @@ python -m meme_coin_intelligence.worker
 
 `GET /api/v1/mcis/rankings` returns the latest Solana score, rank, and research signal. `POST /api/v1/mcis/evaluate` stores versioned evaluations and requires `X-Admin-Key`. Paper-trading endpoints also require that key and only accept a persisted complete `BUY`; they never submit live orders. Backtests require explicit fee, slippage, horizon, and SOL/USD assumptions. See [docs/mcis-scoring.md](docs/mcis-scoring.md), [docs/paper-trading.md](docs/paper-trading.md), and [docs/axiom-manual-handoff.md](docs/axiom-manual-handoff.md).
 
+The read-only strategy research export and frozen walk-forward experiments are documented in [docs/strategy-research.md](docs/strategy-research.md). They require real timestamped observations and do not change production BUY eligibility.
+
 ## Design notes
 
 | Document | Contents |

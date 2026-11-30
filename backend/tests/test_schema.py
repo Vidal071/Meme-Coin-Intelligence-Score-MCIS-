@@ -54,6 +54,14 @@ def test_collection_run_id_is_unique(db: Connection) -> None:
             _insert_run(db, run_id, "failed")
 
 
+def test_legacy_snapshot_availability_is_unknown(db: Connection) -> None:
+    graph = _seed_snapshot(db)
+    row = db.execute(
+        select(TokenSnapshot.available_at).where(TokenSnapshot.id == graph["snapshot_id"])
+    ).scalar_one()
+    assert row is None
+
+
 def test_closed_collection_status_rejects_an_unknown_value(db: Connection) -> None:
     with pytest.raises(IntegrityError):
         with db.begin_nested():

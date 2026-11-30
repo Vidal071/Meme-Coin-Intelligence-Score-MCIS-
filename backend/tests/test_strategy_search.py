@@ -27,6 +27,7 @@ def row(minute: int, price: str, *, security: bool | None = True) -> ResearchRow
         3,
         security,
         True,
+        datetime(2026, 11, 1, tzinfo=UTC) + timedelta(minutes=minute),
     )
 
 
@@ -51,6 +52,28 @@ def test_unknown_security_blocks_research_entry() -> None:
             [row(0, "1"), row(1, "1.04", security=None), row(2, "1.08")], CANDIDATES[0]
         )
     )
+
+
+def test_late_evidence_cannot_fill_before_it_was_available() -> None:
+    rows = [row(0, "1"), row(1, "1.04"), row(2, "1.08"), row(3, "1.1"), row(18, "1.2")]
+    delayed = ResearchRow(
+        **{
+            **rows[1].__dict__,
+            "decision_ready_at": rows[1].observed_at + timedelta(seconds=90),
+        }
+    )
+    assert all(
+        item.signal != "BUY"
+        for item in build_observations([rows[0], delayed, rows[2]], CANDIDATES[0])
+    )
+    just_in_time = ResearchRow(
+        **{
+            **rows[1].__dict__,
+            "decision_ready_at": rows[1].observed_at + timedelta(seconds=30),
+        }
+    )
+    result = build_observations([rows[0], just_in_time, rows[2], rows[3], rows[4]], CANDIDATES[0])
+    assert next(item for item in result if item.signal == "BUY").captured_at == rows[2].observed_at
 
 
 def test_no_next_snapshot_is_counted_as_missing_entry() -> None:
@@ -107,8 +130,8 @@ def test_csv_loader_keeps_unknown_safety_evidence_unknown(tmp_path: Path) -> Non
     csv_path = tmp_path / "observations.csv"
     csv_path.write_text(
         "token_address,pair_address,observed_at,price_usd,liquidity_usd,"
-        "volume_5m_usd,buys_5m,sells_5m,security_pass,execution_cost_pass\n"
-        "mint,pool,2026-11-01T00:00:00Z,1,30000,1000,7,3,,true\n",
+        "volume_5m_usd,buys_5m,sells_5m,security_pass,execution_cost_pass,decision_ready_at\n"
+        "mint,pool,2026-11-01T00:00:00Z,1,30000,1000,7,3,,true,\n",
         encoding="utf-8",
     )
     assert load_rows(csv_path)[0].security_pass is None

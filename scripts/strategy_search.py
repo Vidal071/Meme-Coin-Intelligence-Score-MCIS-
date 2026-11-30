@@ -52,6 +52,11 @@ def load_rows(path: Path) -> list[ResearchRow]:
                     sells_5m=_optional_int(item["sells_5m"]),
                     security_pass=_optional_bool(item["security_pass"]),
                     execution_cost_pass=_optional_bool(item["execution_cost_pass"]),
+                    decision_ready_at=(
+                        datetime.fromisoformat(item["decision_ready_at"].replace("Z", "+00:00"))
+                        if item["decision_ready_at"].strip()
+                        else None
+                    ),
                 )
             )
     return rows

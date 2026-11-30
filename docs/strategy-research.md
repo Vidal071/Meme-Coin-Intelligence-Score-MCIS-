@@ -25,7 +25,7 @@ token profiles alone introduce promotion and survival selection bias.
 CSV header:
 
 ```csv
-token_address,pair_address,observed_at,price_usd,liquidity_usd,volume_5m_usd,buys_5m,sells_5m,security_pass,execution_cost_pass
+token_address,pair_address,observed_at,price_usd,liquidity_usd,volume_5m_usd,buys_5m,sells_5m,security_pass,execution_cost_pass,decision_ready_at
 ```
 
 Times must be ISO 8601 with a timezone. Use append-only, timestamped provider
@@ -33,6 +33,31 @@ observations and include observation availability time, not just candle open
 time. Missing numeric fields are blank, not zero. Record source identifiers,
 capture window, raw-data hash, and the evidence used for each safety/quote
 flag with the export. Do not manually mark unknown flags `true` to obtain trades.
+`decision_ready_at` is the latest availability time for the market snapshot,
+security evaluation, and execution-cost check. It must fall within 60 seconds
+of the market observation; the simulated fill must come afterward.
+
+Revision `0014_snapshot_availability` records `available_at` on newly stored
+snapshots. Old rows keep NULL and the exporter excludes them: a historical
+`captured_at` value cannot prove when a quote was usable. The collector's
+`available_at` is recorded at the database insert and represents the earliest
+known availability; the simulation enters on a later stored observation.
+
+To create the CSV from a collector database with migration `0014` applied,
+run from `backend/` with `DATABASE_URL` in the environment:
+
+```bash
+PYTHONPATH=src python ../scripts/export_strategy_observations.py \
+  --since 2026-12-01T00:00:00Z --until 2026-12-15T00:00:00Z \
+  --output observations.csv
+```
+
+This command sets its transaction to read only. It exports only selected
+primary Solana pairs. Security `true` requires a complete persisted MCIS v2
+evaluation with `PASS` risk for that same snapshot; quote `true` requires a
+passing manual cost check for that snapshot. Both must be recorded within 60
+seconds of market availability. Missing evidence remains blank. The manual
+quote assumption must still be calibrated against observed Axiom fills.
 
 From `backend/` with package and dependencies installed:
 
