@@ -196,6 +196,13 @@ def run_mcis_backtest(
     return {
         "trade_count": len(result.trades),
         "skipped": result.skipped,
+        "skipped_reasons": {
+            "invalid_or_missing_entry_price": result.skipped_invalid_entry,
+            "missing_exit_in_window": result.skipped_missing_exit,
+            "insufficient_capital": result.skipped_no_capital,
+        },
+        "ignored_while_position_open": result.ignored_while_open,
+        "max_realized_drawdown_pct": str(result.max_realized_drawdown_pct),
         "initial_capital_usd": str(result.initial_capital_usd),
         "net_pnl_usd": str(result.net_pnl_usd),
         "return_pct": str(result.return_pct),
