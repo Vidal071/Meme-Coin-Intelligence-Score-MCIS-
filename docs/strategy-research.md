@@ -78,6 +78,11 @@ exits, a full-position-loss stress bound for those exits, loss of the top three
 trades, and 50 bps extra fee **and** slippage on each side. The loss bound is
 a scenario, not an observed fill. Intratrade drawdown, MEV, market impact,
 priority/network fees, and changing SOL/USD are still unmodeled.
+`gross_price_move_to_break_even_pct` is the gross price rise required to cover
+the assumed percentage fee and slippage on both sides:
+`(1 + fee)(1 + slippage) / ((1 - fee)(1 - slippage)) - 1`.
+At 100 bps fee and 100 bps slippage per side this is about 4.08%; at 150 bps
+each it is about 6.18%, before fixed network fees and adverse price impact.
 
 ## Decision gate
 
