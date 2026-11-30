@@ -1,7 +1,7 @@
 """Schema constraints for the research tables."""
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -29,6 +29,7 @@ from meme_coin_intelligence.db.models import (
 )
 from meme_coin_intelligence.db.session import create_db_engine
 from meme_coin_intelligence.repositories.collection_store import SqlCollectionStore
+from meme_coin_intelligence.research.export import fetch_research_rows
 
 _CAPTURED_AT = datetime(2026, 11, 2, 7, 0, tzinfo=UTC)
 
@@ -60,6 +61,26 @@ def test_legacy_snapshot_availability_is_unknown(db: Connection) -> None:
         select(TokenSnapshot.available_at).where(TokenSnapshot.id == graph["snapshot_id"])
     ).scalar_one()
     assert row is None
+
+
+def test_research_export_queries_primary_market_with_unknown_evidence(db: Connection) -> None:
+    graph = _seed_snapshot(db, price=Decimal("1"), liquidity=Decimal("20000"),
+                           available_at=_CAPTURED_AT)
+    db.execute(insert(TokenPrimaryPair).values(
+        id=uuid.uuid4(), token_id=graph["token_id"], pair_id=graph["pair_id"],
+        collection_id=graph["collection_id"], pair_address="test-pair",
+        status="selected", rule="base_liquidity_v2", decision_reason="test",
+        liquidity_known=True, recorded_at=_CAPTURED_AT,
+    ))
+    with Session(bind=db) as session:
+        rows = fetch_research_rows(
+            session, _CAPTURED_AT, _CAPTURED_AT + timedelta(days=1)
+        )
+    assert len(rows) == 1
+    assert rows[0].price_usd == Decimal("1")
+    assert rows[0].security_pass is None
+    assert rows[0].execution_cost_pass is None
+    assert rows[0].decision_ready_at is None
 
 
 def test_closed_collection_status_rejects_an_unknown_value(db: Connection) -> None:
@@ -532,6 +553,7 @@ def _seed_snapshot(
     connection: Connection,
     price: Decimal | None = None,
     liquidity: Decimal | None = None,
+    available_at: datetime | None = None,
 ) -> dict[str, uuid.UUID]:
     base_id = _insert_token(connection)
     quote_id = _insert_token(connection)
@@ -573,7 +595,8 @@ def _seed_snapshot(
         "raw_payload_id": raw_payload_id,
         "snapshot_id": snapshot_id,
     }
-    _insert_snapshot(connection, graph, snapshot_id=snapshot_id, price=price, liquidity=liquidity)
+    _insert_snapshot(connection, graph, snapshot_id=snapshot_id, price=price,
+                     liquidity=liquidity, available_at=available_at)
     connection.execute(
         insert(SnapshotMetric).values(
             snapshot_id=snapshot_id,
@@ -604,6 +627,7 @@ def _insert_snapshot(
     snapshot_id: uuid.UUID | None = None,
     price: Decimal | None = None,
     liquidity: Decimal | None = None,
+    available_at: datetime | None = None,
 ) -> None:
     connection.execute(
         insert(TokenSnapshot).values(
@@ -612,6 +636,7 @@ def _insert_snapshot(
             pair_id=graph["pair_id"],
             collection_id=graph["collection_id"],
             captured_at=_CAPTURED_AT,
+            available_at=available_at,
             source_timestamp=None,
             raw_payload_id=graph["raw_payload_id"],
             normalization_version=1,
