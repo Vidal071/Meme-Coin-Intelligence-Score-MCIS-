@@ -14,4 +14,6 @@ Historical research uses `POST /api/v1/mcis/backtest` with a fixed horizon (15 m
 
 An exit must have a valid same-pair snapshot between the target horizon and `max_exit_delay_minutes` afterward (default: 5 minutes). If none exists, the signal is counted as skipped, not held until a much later price appears. Report skipped signals alongside performance: missing exits can bias the measured returns toward tokens with surviving data.
 
+The backtest response separates skipped signals into missing/invalid entry prices, missing exits within the allowed window, and insufficient capital. `ignored_while_position_open` counts BUY observations during another position and is excluded from `skipped`. `max_realized_drawdown_pct` uses closed-trade equity against its previous peak, including starting capital; it cannot measure intratrade drawdown or losses on tokens without a valid exit. Review these counts alongside trade count, return, and win rate before assessing a strategy.
+
 The current collector lacks the risk and entry evidence needed to produce a qualifying BUY. Paper entries remain unavailable until those inputs are integrated and independently validated. Do not weaken the entry requirement to create sample trades.
