@@ -37,6 +37,8 @@ def test_backtest_skips_buy_without_a_horizon_exit() -> None:
     )
     assert result.trades == ()
     assert result.skipped == 1
+    assert result.skipped_missing_exit == 1
+    assert result.skipped_invalid_entry == 0
 
 
 def test_backtest_skips_exit_after_allowed_delay() -> None:
@@ -105,3 +107,32 @@ def test_backtest_does_not_exit_on_a_different_pair() -> None:
 def test_backtest_requires_explicit_positive_sol_price() -> None:
     with pytest.raises(ValueError):
         run_backtest([], BacktestConfig(sol_usd_price=Decimal(0)))
+
+
+def test_backtest_reports_missing_entries_and_realized_drawdown() -> None:
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    rows = [
+        BacktestObservation("a", start, None, "BUY", "pool-a"),
+        BacktestObservation("b", start + timedelta(minutes=1), Decimal("1"), "BUY", "pool-b"),
+        BacktestObservation("c", start + timedelta(minutes=2), Decimal("1"), "BUY", "pool-c"),
+        BacktestObservation("b", start + timedelta(minutes=16), Decimal("0.5"), "WATCH", "pool-b"),
+        BacktestObservation("d", start + timedelta(minutes=17), Decimal("1"), "BUY", "pool-d"),
+    ]
+    result = run_backtest(
+        rows,
+        BacktestConfig(
+            sol_usd_price=Decimal("200"),
+            fee_bps_per_side=Decimal(0),
+            slippage_bps_per_side=Decimal(0),
+        ),
+    )
+    assert len(result.trades) == 1
+    assert result.max_realized_drawdown_pct == Decimal("50")
+    assert result.skipped == 2
+    assert result.skipped_invalid_entry == 1
+    assert result.skipped_missing_exit == 1
+    assert result.ignored_while_open == 1
+    assert result.skipped_no_capital == 0
+    assert result.skipped == (
+        result.skipped_invalid_entry + result.skipped_missing_exit + result.skipped_no_capital
+    )
