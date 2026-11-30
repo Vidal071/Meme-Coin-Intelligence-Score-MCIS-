@@ -23,7 +23,8 @@ def research_query(since: datetime, until: datetime):
     market = TokenSnapshot
     deadline = market.available_at + timedelta(seconds=60)
     evaluation = (
-        select(MCISEvaluation.evaluated_at, MCISEvaluation.risk_status, MCISEvaluation.data_quality)
+        select(MCISEvaluation.evaluated_at, MCISEvaluation.risk_status,
+               MCISEvaluation.data_quality, MCISEvaluation.components)
         .where(
             MCISEvaluation.snapshot_id == market.id,
             MCISEvaluation.score_version == "mcis-hybrid-v2",
@@ -60,6 +61,7 @@ def research_query(since: datetime, until: datetime):
             evaluation.c.evaluated_at,
             evaluation.c.risk_status,
             evaluation.c.data_quality,
+            evaluation.c.components,
             quote.c.checked_at,
             quote.c.passed,
         )
@@ -95,6 +97,8 @@ def fetch_research_rows(session: Session, since: datetime, until: datetime) -> l
         security_pass = (
             True
             if row["risk_status"] == "PASS" and row["data_quality"] == "COMPLETE"
+            and isinstance(row["components"], dict)
+            and row["components"].get("security") == 20
             else False
             if row["risk_status"] == "REJECT"
             else None
