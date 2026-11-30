@@ -39,6 +39,22 @@ class BacktestRequest(BaseModel):
     slippage_bps_per_side: Decimal = Field(ge=0, lt=10000)
 
 
+def backtest_safe_decision(
+    decision: str, risk_status: str, data_quality: str,
+    score: int | None, components: dict | None,
+) -> str:
+    """Old or malformed evaluations cannot turn UNKNOWN evidence into a backtest BUY."""
+    if decision != "BUY":
+        return decision
+    if (
+        risk_status != "PASS" or data_quality != "COMPLETE"
+        or score is None or score < 85 or not isinstance(components, dict)
+        or components.get("security") != 20
+    ):
+        return "WATCH"
+    return "BUY"
+
+
 class ExecutionCostRequest(BaseModel):
     snapshot_id: UUID
     quote_observed_at: datetime
@@ -104,6 +120,10 @@ def run_mcis_backtest(
         MCISEvaluation.snapshot_id.label("snapshot_id"),
         MCISEvaluation.score_version.label("score_version"),
         MCISEvaluation.decision.label("decision"),
+        MCISEvaluation.risk_status.label("risk_status"),
+        MCISEvaluation.data_quality.label("data_quality"),
+        MCISEvaluation.score.label("score"),
+        MCISEvaluation.components.label("components"),
         MCISEvaluation.evaluated_at.label("evaluated_at"),
         func.row_number()
         .over(
@@ -119,6 +139,10 @@ def run_mcis_backtest(
                 Pair.pair_address,
                 latest.c.evaluated_at,
                 latest.c.decision,
+                latest.c.risk_status,
+                latest.c.data_quality,
+                latest.c.score,
+                latest.c.components,
             )
             .select_from(latest)
             .join(Token, Token.id == latest.c.token_id)
@@ -153,8 +177,11 @@ def run_mcis_backtest(
     for address, pair_address, captured_at, price in market_rows:
         grouped_market.setdefault((address, pair_address), []).append((captured_at, price))
     grouped_evaluations: dict[tuple[str, str], list[tuple]] = {}
-    for address, pair_address, evaluated_at, decision in evaluations:
-        grouped_evaluations.setdefault((address, pair_address), []).append((evaluated_at, decision))
+    for address, pair_address, evaluated_at, decision, risk, quality, score, components in evaluations:
+        safe_decision = backtest_safe_decision(decision, risk, quality, score, components)
+        grouped_evaluations.setdefault((address, pair_address), []).append(
+            (evaluated_at, safe_decision)
+        )
     observations: list[BacktestObservation] = []
     for (address, pair_address), snapshots in grouped_market.items():
         evals = grouped_evaluations.get((address, pair_address), [])
