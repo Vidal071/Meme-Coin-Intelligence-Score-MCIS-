@@ -13,6 +13,7 @@ def test_research_query_joins_asof_evidence_on_the_same_snapshot() -> None:
     compiled = str(query.compile(dialect=postgresql.dialect()))
     assert "LEFT OUTER JOIN LATERAL" in compiled
     assert "execution_cost_checks.snapshot_id = token_snapshots.id" in compiled
+    assert "execution_cost_checks.buy_size_sol" in compiled
     assert "mcis_evaluations.snapshot_id = token_snapshots.id" in compiled
     assert "token_snapshots.available_at" in compiled
 
