@@ -1,6 +1,7 @@
 """Read-only, point-in-time research rows from the collector database."""
 
 from datetime import datetime, timedelta
+from decimal import Decimal
 
 from sqlalchemy import and_, select, true
 from sqlalchemy.orm import Session
@@ -37,6 +38,7 @@ def research_query(since: datetime, until: datetime):
         select(ExecutionCostCheck.checked_at, ExecutionCostCheck.passed)
         .where(
             ExecutionCostCheck.snapshot_id == market.id,
+            ExecutionCostCheck.buy_size_sol == Decimal("0.05"),
             ExecutionCostCheck.quote_observed_at >= market.available_at,
             ExecutionCostCheck.checked_at >= ExecutionCostCheck.quote_observed_at,
             ExecutionCostCheck.checked_at <= deadline,
