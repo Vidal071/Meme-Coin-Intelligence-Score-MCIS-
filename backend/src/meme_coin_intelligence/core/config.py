@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     )
 
     database_url: str = Field(min_length=1)
+    direct_database_url: str | None = None
     env: Literal["local", "test", "production"] = "local"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     collector_interval_seconds: float = Field(default=300, gt=0)
@@ -103,13 +104,19 @@ class Settings(BaseSettings):
             cleaned[key.casefold()] = item
         return cleaned
 
-    @field_validator("database_url")
+    @field_validator("database_url", "direct_database_url")
     @classmethod
-    def database_url_uses_psycopg(cls, value: str) -> str:
+    def database_url_uses_psycopg(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         cleaned = value.strip()
         if not cleaned.startswith(_POSTGRES_DRIVER):
-            raise ValueError("DATABASE_URL must use the postgresql+psycopg driver")
+            raise ValueError("database URLs must use the postgresql+psycopg driver")
         return cleaned
+
+    @property
+    def migration_database_url(self) -> str:
+        return self.direct_database_url or self.database_url
 
     def __repr__(self) -> str:
         return (
