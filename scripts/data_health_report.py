@@ -6,15 +6,15 @@ aggregates. It does not print the database URL or other secrets.
 
 import json
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import text
-from sqlalchemy.engine import Connection, Engine
-
 from meme_coin_intelligence.core.config import get_settings
 from meme_coin_intelligence.db.session import create_db_engine
+from sqlalchemy import text
+from sqlalchemy.engine import Connection, Engine
 
 _WINDOW = timedelta(hours=24)
 _STATUSES = ("started", "success", "partial_success", "failed", "skipped")
@@ -116,11 +116,13 @@ def main() -> None:
         engine.dispose()
 
 
+@contextmanager
 def read_only_connection(engine: Engine):
-    connection = engine.connect()
-    connection.execute(text("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY"))
-    connection.commit()
-    return connection
+    # The Prisma transaction pooler may hand the backend to another client after
+    # commit. A session-level read-only default would then block collector writes.
+    with engine.connect() as connection:
+        connection.execute(text("SET TRANSACTION READ ONLY"))
+        yield connection
 
 
 def build_report(connection: Connection, as_of: datetime) -> HealthReport:

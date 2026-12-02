@@ -224,6 +224,21 @@ def test_lock_skip_log_names_the_recorded_collection(test_settings: Settings) ->
         engine.dispose()
 
 
+def test_collector_lock_is_held_until_transaction_ends(test_settings: Settings) -> None:
+    engine = create_db_engine(test_settings.database_url)
+    first = CollectorLock(engine)
+    second = CollectorLock(engine)
+    try:
+        assert first.try_acquire()
+        assert not second.try_acquire()
+        first.release()
+        assert second.try_acquire()
+    finally:
+        first.release()
+        second.release()
+        engine.dispose()
+
+
 def test_failed_attempt_keeps_its_start_time(test_settings: Settings) -> None:
     started = datetime(2099, 3, 1, tzinfo=UTC)
     finished = started + timedelta(seconds=9)
