@@ -1,7 +1,7 @@
-"""One PostgreSQL session lock for the collector.
+"""Hold a transaction-scoped collector lock across one complete tick.
 
-The connection stays checked out until release. Closing it without an unlock
-would return the session to the pool still holding the lock.
+Keeping the transaction open pins one backend under transaction pooling. A
+rollback releases the lock even if the collector failed partway through.
 """
 
 from sqlalchemy import text
@@ -21,10 +21,9 @@ class CollectorLock:
         connection = self._engine.connect()
         try:
             acquired = connection.execute(
-                text("SELECT pg_try_advisory_lock(:key)"),
+                text("SELECT pg_try_advisory_xact_lock(:key)"),
                 {"key": self._key},
             ).scalar_one()
-            connection.commit()
         except Exception:
             connection.close()
             raise
@@ -40,10 +39,6 @@ class CollectorLock:
         if connection is None:
             return
         try:
-            connection.execute(
-                text("SELECT pg_advisory_unlock(:key)"),
-                {"key": self._key},
-            )
-            connection.commit()
+            connection.rollback()
         finally:
             connection.close()
