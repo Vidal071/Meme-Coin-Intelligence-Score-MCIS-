@@ -241,6 +241,7 @@ def test_read_only_connection_rejects_insert(test_settings: Settings) -> None:
     engine = create_db_engine(test_settings.database_url)
     try:
         with report.read_only_connection(engine) as connection:
+            assert connection.scalar(text("SHOW transaction_read_only")) == "on"
             with pytest.raises(DBAPIError, match="read-only"):
                 connection.execute(
                     insert(Token).values(
@@ -249,6 +250,16 @@ def test_read_only_connection_rejects_insert(test_settings: Settings) -> None:
                         address=f"mint-{uuid.uuid4().hex}",
                     )
                 )
+        with engine.connect() as connection:
+            assert connection.scalar(text("SHOW transaction_read_only")) == "off"
+            connection.execute(
+                insert(Token).values(
+                    id=uuid.uuid4(),
+                    chain="solana",
+                    address=f"mint-{uuid.uuid4().hex}",
+                )
+            )
+            connection.rollback()
     finally:
         engine.dispose()
 
