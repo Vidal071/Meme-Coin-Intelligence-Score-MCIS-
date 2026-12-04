@@ -117,6 +117,42 @@ class GeckoTerminalClient:
         except httpx.TransportError as exc:
             return _result(path, params, None, b"", type(exc).__name__)
 
+    async def fetch_new_pools(self, page: int = 1) -> FetchResult:
+        """Fetch a single page of Solana new pools; caller records page gaps."""
+        if not 1 <= page <= 10:
+            raise ValueError("page must be between 1 and 10")
+        path = "/networks/solana/new_pools"
+        params = {"page": page}
+        try:
+            async for attempt in AsyncRetrying(
+                retry=retry_if_exception_type(
+                    (httpx.TimeoutException, httpx.TransportError, RetryableStatus)
+                ),
+                stop=stop_after_attempt(self._config.max_retry + 1),
+                wait=self._wait,
+                reraise=True,
+            ):
+                with attempt:
+                    await self._limiter.acquire()
+                    response = await self._client().get(
+                        self._url(path),
+                        params=params,
+                        headers={"Accept": "application/json;version=20230203"},
+                    )
+                    if response.status_code == 429 or response.status_code >= 500:
+                        raise RetryableStatus(
+                            response.status_code,
+                            response.content,
+                            parse_retry_after(response.headers.get("Retry-After")),
+                        )
+                    return _result(path, params, response.status_code, response.content, None)
+        except RetryableStatus as exc:
+            return _result(path, params, exc.status_code, exc.body, None)
+        except httpx.TimeoutException:
+            return _result(path, params, None, b"", "timeout")
+        except httpx.TransportError as exc:
+            return _result(path, params, None, b"", type(exc).__name__)
+
     def _wait(self, state: Any) -> float:
         exc = state.outcome.exception()
         retry_after = exc.retry_after if isinstance(exc, RetryableStatus) else None

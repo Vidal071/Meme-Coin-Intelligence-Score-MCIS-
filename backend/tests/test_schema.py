@@ -644,3 +644,40 @@ def _insert_snapshot(
             liquidity=liquidity,
         )
     )
+
+
+def test_discovery_reference_report_counts_missing_and_preserves_history(db: Connection) -> None:
+    import importlib.util
+    from pathlib import Path
+
+    from meme_coin_intelligence.db.models import DiscoveryReferencePoll, DiscoveryReferencePool
+
+    path = Path(__file__).resolve().parents[2] / "scripts" / "discovery_coverage_report.py"
+    spec = importlib.util.spec_from_file_location("discovery_coverage_report", path)
+    assert spec is not None and spec.loader is not None
+    report = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(report)
+
+    graph = _seed_snapshot(db, available_at=_CAPTURED_AT + timedelta(seconds=180))
+    observed_at = _CAPTURED_AT
+    poll_id = uuid.uuid4()
+    db.execute(insert(DiscoveryReferencePoll).values(
+        id=poll_id, observed_at=observed_at, page=1, status="success",
+        http_status=200, payload={"data": []},
+    ))
+    first_address = db.execute(
+        select(Pair.pair_address).where(Pair.id == graph["pair_id"])
+    ).scalar_one()
+    for address in (first_address, "unseen-pair"):
+        db.execute(insert(DiscoveryReferencePool).values(
+            id=uuid.uuid4(), poll_id=poll_id, pair_address=address,
+        ))
+    result = report.measure(db, observed_at - timedelta(seconds=1),
+                     observed_at + timedelta(hours=1))
+    assert (result["reference_pairs"], result["matched_pairs"],
+            result["missing_pairs"], result["within_5m_pct"]) == (2, 1, 1, 50)
+    with pytest.raises(DBAPIError):
+        with db.begin_nested():
+            db.execute(update(DiscoveryReferencePool).where(
+                DiscoveryReferencePool.poll_id == poll_id
+            ).values(pair_address="altered"))

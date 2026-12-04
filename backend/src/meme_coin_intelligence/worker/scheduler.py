@@ -17,6 +17,7 @@ from sqlalchemy.engine import Engine
 from meme_coin_intelligence.analytics.evaluations import persist_evaluations
 from meme_coin_intelligence.core.config import Settings, get_settings
 from meme_coin_intelligence.core.logging import configure_logging, get_logger
+from meme_coin_intelligence.worker.discovery_reference import collect_reference
 from meme_coin_intelligence.worker.jobs import (
     engine_from_settings,
     record_job_overlap,
@@ -72,6 +73,15 @@ def main() -> None:
         replace_existing=True,
         **options,
     )
+    if settings.discovery_reference_enabled:
+        scheduler.add_job(
+            lambda: collect_reference(engine, settings),
+            trigger="interval",
+            id="geckoterminal_new_pools_reference",
+            next_run_time=first_run,
+            replace_existing=True,
+            **options,
+        )
     scheduler.add_listener(
         lambda event: record_job_overlap(engine, settings=settings),
         EVENT_JOB_MAX_INSTANCES,
