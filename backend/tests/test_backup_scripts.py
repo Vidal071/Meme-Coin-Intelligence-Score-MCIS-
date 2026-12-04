@@ -71,4 +71,4 @@ $ErrorActionPreference = 'Stop'
 . '{_LIB}'
 Get-AlembicHead -VersionsDir '{versions}'
 """
-    assert _powershell(command).strip() == "0014_snapshot_availability"
+    assert _powershell(command).strip() == "0015_discovery_reference"
