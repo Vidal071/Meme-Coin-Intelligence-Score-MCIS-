@@ -154,6 +154,45 @@ class RawPayload(Base):
     payload_hash: Mapped[str] = mapped_column(Text, nullable=False)
 
 
+class DiscoveryReferencePoll(Base):
+    """Independent sampled feed page, including unsuccessful requests."""
+
+    __tablename__ = "discovery_reference_polls"
+    __table_args__ = (
+        CheckConstraint("page BETWEEN 1 AND 10", name="ck_reference_page"),
+        CheckConstraint("status IN ('success', 'failed')", name="ck_reference_status"),
+        Index("ix_reference_polls_observed", "observed_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    page: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payload: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
+
+
+class DiscoveryReferencePool(Base):
+    """One pair in one successful reference poll; repeated observations are retained."""
+
+    __tablename__ = "discovery_reference_pools"
+    __table_args__ = (
+        UniqueConstraint("poll_id", "pair_address", name="uq_reference_poll_pair"),
+        Index("ix_reference_pools_pair", "pair_address"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    poll_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("discovery_reference_polls.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    pair_address: Mapped[str] = mapped_column(Text, nullable=False)
+    pool_created_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
 class TokenSnapshot(Base):
     __tablename__ = "token_snapshots"
     __table_args__ = (
