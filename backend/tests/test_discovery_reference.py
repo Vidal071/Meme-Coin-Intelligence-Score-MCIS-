@@ -67,3 +67,53 @@ async def test_new_pools_client_uses_documented_endpoint_page_and_version() -> N
     assert result.request_params == {"page": 2}
     with pytest.raises(ValueError):
         await GeckoTerminalClient(config).fetch_new_pools(11)
+
+
+async def test_reference_worker_persists_json_decimals_and_failed_page(
+    test_settings, monkeypatch,
+) -> None:
+    import json
+    from decimal import Decimal
+
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
+    from meme_coin_intelligence.collectors.source import FetchResult
+    from meme_coin_intelligence.db.models import DiscoveryReferencePoll, DiscoveryReferencePool
+    from meme_coin_intelligence.db.session import create_db_engine
+    from meme_coin_intelligence.worker import discovery_reference as worker
+
+    raw = json.dumps({"data": [{"attributes": {
+        "address": ADDRESS_1, "pool_created_at": "2026-12-04T00:00:00Z",
+        "reserve_in_usd": 1.23456789012345,
+    }}]}).encode()
+
+    class Source:
+        async def fetch_new_pools(self, page):
+            if page == 1:
+                return FetchResult("/networks/solana/new_pools", {"page": page},
+                                   200, raw, json.loads(raw, parse_float=Decimal), None, None)
+            return FetchResult("/networks/solana/new_pools", {"page": page},
+                               429, b"busy", None, "JSONDecodeError", None)
+
+        async def aclose(self):
+            pass
+
+    monkeypatch.setattr(worker, "GeckoTerminalClient", lambda config: Source())
+    settings = test_settings.model_copy(update={"discovery_reference_pages": 2})
+    engine = create_db_engine(settings.database_url)
+    try:
+        before = datetime.now(UTC)
+        await worker.sample_reference(engine, settings)
+        with Session(engine) as session:
+            polls = session.execute(select(DiscoveryReferencePoll).where(
+                DiscoveryReferencePoll.observed_at >= before
+            ).order_by(DiscoveryReferencePoll.observed_at)).scalars().all()
+            assert [poll.status for poll in polls] == ["success", "failed"]
+            assert polls[0].payload["data"][0]["attributes"]["reserve_in_usd"] is not None
+            addresses = session.execute(select(DiscoveryReferencePool.pair_address).where(
+                DiscoveryReferencePool.poll_id == polls[0].id
+            )).scalars().all()
+            assert addresses == [ADDRESS_1]
+    finally:
+        engine.dispose()

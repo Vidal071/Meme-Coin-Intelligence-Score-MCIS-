@@ -3,6 +3,8 @@
 import asyncio
 from datetime import UTC, datetime
 
+from sqlalchemy import cast, literal
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
@@ -34,7 +36,12 @@ async def sample_reference(engine: Engine, settings: Settings) -> None:
                 observed_at=observed_at, page=page,
                 status="failed" if error else "success",
                 http_status=result.http_status, error=error,
-                payload=result.parsed if result.parsed is not None else None,
+                # Preserve provider JSON numbers exactly; parsed floats are Decimal
+                # and Python's default JSONB serializer cannot encode Decimal.
+                payload=(cast(literal(result.raw_body.decode("utf-8")), JSONB)
+                         if result.parsed is not None else
+                         {"raw_text": result.raw_body.decode("utf-8", errors="replace")}
+                         if result.raw_body else None),
             )
             with Session(engine) as session:
                 session.add(poll)
