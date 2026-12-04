@@ -20,6 +20,10 @@ bounded; this feed cannot establish the total number of new Solana on-chain pool
 The 2m and 5m percentages include unmatched pairs in the denominator. A pair that
 MCIS observed earlier than the reference first appearance counts as zero delay;
 this reflects feed order, not proof of immediate execution. Check the failed-poll
-count and maximum page-one gap before interpreting percentages. A NULL
+count and maximum page-one gap before interpreting percentages. Polls that
+failed parsing retain their response and contribute no pool addresses; a failed
+page also prevents deeper pages from being fetched in that tick. Enable a
+larger page count only if request volume, provider limits, and database capacity
+permit it. A NULL
 `all_solana_onchain_coverage_pct` is intentional. This is discovery feed coverage,
 not backtest profit or strategy validation. Do not enable live orders on its basis.
